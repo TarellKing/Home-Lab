@@ -59,7 +59,16 @@ cmd_install() {
     *) die "unsupported architecture: $(uname -m)" ;;
   esac
 
-  local tarball="stratus-red-team_Linux_${arch}.tar.gz"
+  # The OS half matters too: this repo is driven from both a Linux box and a
+  # macOS laptop, and installing the wrong one fails at exec time, not here.
+  local os
+  case "$(uname -s)" in
+    Linux) os="Linux" ;;
+    Darwin) os="Darwin" ;;
+    *) die "unsupported OS: $(uname -s)" ;;
+  esac
+
+  local tarball="stratus-red-team_${os}_${arch}.tar.gz"
   local base="https://github.com/DataDog/stratus-red-team/releases/download/${tag}"
 
   curl -fsSL -o "$tarball" "${base}/${tarball}" \
@@ -68,7 +77,17 @@ cmd_install() {
     || die "checksum file download failed"
 
   echo "verifying checksum"
-  grep " ${tarball}\$" checksums.txt | sha256sum -c - \
+  # sha256sum is coreutils (Linux); macOS ships shasum instead.
+  local sumcmd
+  if command -v sha256sum >/dev/null 2>&1; then
+    sumcmd="sha256sum"
+  elif command -v shasum >/dev/null 2>&1; then
+    sumcmd="shasum -a 256"
+  else
+    die "no sha256 tool found (need sha256sum or shasum)"
+  fi
+
+  grep " ${tarball}\$" checksums.txt | $sumcmd -c - \
     || die "CHECKSUM MISMATCH -- refusing to install"
 
   tar -xzf "$tarball" stratus
