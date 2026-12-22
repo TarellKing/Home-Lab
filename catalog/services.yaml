@@ -193,3 +193,64 @@ services:
       # Log every connection and statement -> visible to the log forwarder.
       POSTGRES_INITDB_ARGS: "--auth=trust"
     command: ["postgres", "-c", "log_connections=on", "-c", "log_statement=all"]
+
+  # ---------------------------------------------------------------------------
+  # WEAK CREDS -- internet-exposed MySQL with a weak root password.
+  # Doubles as the backend the sqli-webapp queries, so a UNION-based injection
+  # against the web app pulls data straight out of this database.
+  # ---------------------------------------------------------------------------
+  webapp-db:
+    enabled: true
+    description: "MySQL 5.7 with a weak root password, internet-exposed. Backend for sqli-webapp."
+    image: mysql:5.7.44
+    weakness:
+      class: weak-creds
+      notes: >-
+        root with a weak password (root123) reachable from the internet, and the
+        database the sqli-webapp queries. The general query log is on, so every
+        statement -- including SQL-injection payloads relayed by the web app --
+        is captured verbatim.
+    config_dir: webapp-db
+    config_mounts:
+      - { file: my.cnf,   target: /etc/mysql/conf.d/honeypot.cnf }
+      - { file: seed.sql, target: /docker-entrypoint-initdb.d/seed.sql }
+    ports:
+      - { container: 3306, host: 3306, protocol: tcp, exposure: public }
+    logs:
+      - { name: general, container_path: /var/log/mysql/general.log, format: mysql-general }
+      - { name: error,   container_path: /var/log/mysql/error.log,   format: mysql-error }
+    env:
+      MYSQL_ROOT_PASSWORD: "root123"
+      MYSQL_DATABASE: "appdb"
+
+  # ---------------------------------------------------------------------------
+  # WEB VULN -- PHP login page with a classic SQL injection.
+  # The form interpolates user input straight into the SQL string. Talks to
+  # webapp-db over the docker0 gateway (172.17.0.1) on its published port, so no
+  # shared compose network is required. mysqli is installed at container start,
+  # which keeps this to a stock php image + one injected file (no image build).
+  # ---------------------------------------------------------------------------
+  sqli-webapp:
+    enabled: true
+    description: "PHP 'customer login' with a classic SQL injection, wired to webapp-db."
+    image: php:8.2-apache
+    weakness:
+      class: injection
+      ref: sql-injection
+      notes: >-
+        The login form interpolates username/password directly into the query.
+        `' OR '1'='1` bypasses auth; `' UNION SELECT id,username,password FROM
+        users -- ` dumps webapp-db. Every attempted query is logged to stderr.
+    config_dir: sqli-webapp
+    config_mounts:
+      - { file: index.php, target: /var/www/html/index.php }
+    ports:
+      - { container: 80, host: 8080, protocol: tcp, exposure: public }
+    logs: []
+    # Stock php:apache lacks the mysql driver; install it at boot, then serve.
+    command: ["bash", "-c", "docker-php-ext-install mysqli >/tmp/ext.log 2>&1 && exec apache2-foreground"]
+    env:
+      DB_HOST: "172.17.0.1"
+      DB_USER: "root"
+      DB_PASS: "root123"
+      DB_NAME: "appdb"

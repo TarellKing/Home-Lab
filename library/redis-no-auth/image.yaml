@@ -1,0 +1,17 @@
+# Paste under `services:` in catalog/services.yaml.
+  redis-no-auth:
+    enabled: true
+    description: "Redis 6 with no auth and protected-mode off. Trivially abusable."
+    image: redis:6.2.14
+    weakness:
+      class: misconfig
+      notes: "No requirepass + protected-mode off -> read/write keys, cron-write persistence."
+    config_dir: redis-no-auth
+    config_mounts:
+      - { file: redis.conf, target: /usr/local/etc/redis/redis.conf }
+    ports:
+      - { container: 6379, host: 6379, protocol: tcp, exposure: internal }
+    logs:
+      - { name: server, container_path: /var/log/redis/redis.log, format: redis }
+    command: ["redis-server", "/usr/local/etc/redis/redis.conf"]
+    env: {}
