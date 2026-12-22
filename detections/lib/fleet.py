@@ -111,8 +111,16 @@ class PackagePolicy:
             if "type" not in inp:
                 problems.append(f"{where} needs a 'type'")
             streams = inp.get("streams")
-            if not isinstance(streams, list) or not streams:
-                problems.append(f"{where} needs a non-empty 'streams' list")
+            if streams is None and inp.get("config") is not None:
+                streams = []
+            if not isinstance(streams, list):
+                problems.append(f"{where} needs a 'streams' list")
+                continue
+            if not streams and inp.get("config") is None:
+                problems.append(
+                    f"{where} needs a non-empty 'streams' list, or a 'config' "
+                    f"block for a package that configures itself (endpoint)"
+                )
                 continue
 
             for m, st in enumerate(streams):
@@ -124,11 +132,17 @@ class PackagePolicy:
                     problems.append(f"{sw} needs a 'dataset'")
 
                 src = st.get("source")
-                if not isinstance(src, dict):
-                    problems.append(
-                        f"{sw} needs a 'source' mapping naming the catalog "
-                        f"subscription; one of: {', '.join(sorted(SOURCES))}"
-                    )
+                if src is None:
+                    # Only CloudWatch inputs resolve a log group. Requiring a
+                    # subscription of every stream is what kept non-AWS
+                    # packages (endpoint, system) out of this directory.
+                    if inp.get("type") == "aws-cloudwatch":
+                        problems.append(
+                            f"{sw} needs a 'source' mapping naming the catalog "
+                            f"subscription; one of: {', '.join(sorted(SOURCES))}"
+                        )
+                elif not isinstance(src, dict):
+                    problems.append(f"{sw} 'source' must be a mapping")
                 else:
                     chosen = [k for k, v in src.items() if v]
                     unknown = [k for k in src if k not in SOURCES]
@@ -160,25 +174,41 @@ class PackagePolicy:
         """(var key, resolved value) for every stream, in order."""
         out = []
         for inp in self.raw["inputs"]:
-            for st in inp["streams"]:
-                key = next(k for k, v in (st.get("source") or {}).items() if v)
+            for st in (inp.get("streams") or []):
+                src = st.get("source") or {}
+                key = next((k for k, v in src.items() if v), None)
+                if key is None:
+                    continue
                 var_key, method = SOURCES[key]
                 out.append((var_key, getattr(catalog, method)()))
         return out
 
-    def to_payload(self, catalog: Catalog) -> dict:
+    def to_payload(self, catalog: Catalog, live: dict | None = None) -> dict:
+        """The Fleet API payload for this file.
+
+        `live` is the package policy as Fleet currently holds it. Pass it when
+        applying: a file declares the config it means to pin, not the whole
+        object, so the declared keys are merged over what is there rather than
+        replacing it. Without that, applying this file would delete the
+        settings it simply does not mention -- Fleet's own artifact_manifest
+        among them. Drift calls this without `live`, because there the point
+        is to compare exactly what the file claims.
+        """
         r = self.raw
 
         inputs = []
         for inp in r["inputs"]:
             streams = []
-            for st in inp["streams"]:
-                key = next(k for k, v in (st.get("source") or {}).items() if v)
-                var_key, method = SOURCES[key]
+            for st in (inp.get("streams") or []):
+                src = st.get("source") or {}
+                key = next((k for k, v in src.items() if v), None)
 
                 # The derived subscription leads the var map so a rendered
                 # payload reads top-down like the thing it configures.
-                svars = {var_key: _var(getattr(catalog, method)())}
+                svars = {}
+                if key is not None:
+                    var_key, method = SOURCES[key]
+                    svars[var_key] = _var(getattr(catalog, method)())
                 for k, v in (st.get("vars") or {}).items():
                     svars[k] = _var(v)
 
@@ -198,6 +228,13 @@ class PackagePolicy:
             }
             if inp.get("policy_template"):
                 rendered["policy_template"] = inp["policy_template"]
+            if inp.get("config") is not None:
+                cfg = inp["config"]
+                if live is not None:
+                    base = _live_input_config(live, inp["type"])
+                    if base:
+                        cfg = _merge_config(base, cfg)
+                rendered["config"] = cfg
             inputs.append(rendered)
 
         return {
@@ -272,6 +309,13 @@ class PackagePolicy:
                     f"{want_in.get('policy_template')!r}"
                 )
 
+            if want_in.get("config") is not None:
+                out += _diff_config(
+                    f"input {tag} config",
+                    live_in.get("config") or {},
+                    want_in["config"],
+                )
+
             live_st = [s for s in (live_in.get("streams") or []) if s.get("enabled")]
             want_st = [s for s in want_in["streams"] if s["enabled"]]
             if len(live_st) != len(want_st):
@@ -297,6 +341,47 @@ class PackagePolicy:
                 )
 
         return out
+
+
+def _live_input_config(live: dict, input_type: str) -> dict:
+    for i in (live.get("inputs") or []):
+        if i.get("type") == input_type:
+            return i.get("config") or {}
+    return {}
+
+
+def _merge_config(base: dict, over: dict) -> dict:
+    """`over` wins key by key, at any depth; the rest of `base` survives."""
+    out = dict(base)
+    for k, v in over.items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _merge_config(out[k], v)
+        else:
+            out[k] = v
+    return out
+
+
+def _diff_config(where: str, live: dict, want: dict) -> list[str]:
+    """Differences in an input's `config`, for the keys the file declares.
+
+    Fleet maintains `artifact_manifest` and the manifest versions itself, so a
+    file declares only the settings it means to pin and this walks just those.
+    What matters here is the protection modes: flip malware to `prevent` and
+    Defend starts blocking the detonations, so the rules stop firing and the
+    lab looks healthy while testing nothing.
+    """
+    out: list[str] = []
+    for key in sorted(want):
+        w = want[key]
+        if key not in live:
+            out.append(f"{where}: live is missing {key!r}")
+            continue
+        lv = live[key]
+        if isinstance(w, dict) and isinstance(lv, dict):
+            out += _diff_config(f"{where}.{key}", lv, w)
+        elif lv != w:
+            out.append(f"{where}.{key}: {lv!r} != {w!r}")
+    return out
 
 
 def _diff_vars(where: str, live: dict, want: dict) -> list[str]:

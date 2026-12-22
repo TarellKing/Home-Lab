@@ -109,6 +109,7 @@ def _validate_fleet(catalog: Catalog) -> int:
                 print(f"         - {p}")
         else:
             subs = ", ".join(v for _, v in pol.subscriptions(catalog))
+            subs = subs or "(no log group -- configures a sensor)"
             print(f"{OK} {pol.path.name:<46} -> {subs}")
 
     overlaps = fleet.check_disjoint(policies, catalog)
@@ -322,7 +323,7 @@ def cmd_fleet_apply(args) -> int:
     live = {p["id"]: p for p in kibana.list_package_policies()}
 
     for pol in policies:
-        payload = pol.to_payload(catalog)
+        payload = pol.to_payload(catalog, live=live.get(pol.policy_id))
 
         if args.dry_run:
             verb = "update" if pol.policy_id in live else "create"
@@ -387,6 +388,7 @@ def cmd_fleet_status(args) -> int:
                 print(f"         - {problem}")
         else:
             subs = ", ".join(v for _, v in pol.subscriptions(catalog))
+            subs = subs or "(no log group -- configures a sensor)"
             print(f"{OK} synced {pol.name:<28} {subs}")
 
     for p in unmanaged:

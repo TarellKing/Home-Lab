@@ -1,0 +1,98 @@
+# Elastic Defend -- the corporate endpoint fleet.
+#
+# One agent policy serves every endpoint, cloud or local: edr-1 is the Windows
+# host, edr-2..N are whatever is switched on at the time. The environment is
+# meant to be replicated, not configured per host, so a new endpoint joins by
+# enrolling against this policy and inherits the same sensor config.
+#
+# Every protection is deliberately OFF. Defend ships as a preventative product
+# and will happily quarantine the thing you are trying to detect; a blocked
+# attack is an untested detection, and the lab would look healthy while
+# proving nothing. `DataCollection` is the preset that means telemetry only.
+# If a protection ever reads `prevent` here, someone has quietly turned this
+# lab into an antivirus and the endpoint rules have stopped being exercised.
+#
+# `streams` is empty on purpose. The endpoint package is not a log-group
+# subscription -- it configures a kernel sensor, which is why `source` is not
+# required on an input that carries a `config` block.
+
+id: corp-defend
+name: defend-corp-endpoints
+description: Elastic Defend on every corporate endpoint -- telemetry only, no prevention
+agent_policy: corp-endpoints
+namespace: default
+
+package:
+  name: endpoint
+  version: 8.17.1
+
+inputs:
+  - type: endpoint
+    enabled: true
+    streams: []
+    config:
+      integration_config:
+        value:
+          type: endpoint
+          endpointConfig:
+            preset: DataCollection
+
+      # Declared, and therefore drift-checked. Anything not named here --
+      # artifact_manifest, manifest versions -- is Fleet's to maintain.
+      policy:
+        value:
+          windows:
+            events:
+              credential_access: true
+              dll_and_driver_load: true
+              dns: true
+              file: true
+              network: true
+              process: true
+              registry: true
+              security: true
+            malware:
+              mode: "off"
+              blocklist: false
+              on_write_scan: false
+            ransomware:
+              mode: "off"
+            memory_protection:
+              mode: "off"
+            behavior_protection:
+              mode: "off"
+              reputation_service: false
+            antivirus_registration:
+              enabled: false
+
+          linux:
+            events:
+              process: true
+              file: true
+              network: true
+              session_data: false
+              tty_io: false
+            malware:
+              mode: "off"
+              blocklist: false
+              on_write_scan: false
+            memory_protection:
+              mode: "off"
+            behavior_protection:
+              mode: "off"
+              reputation_service: false
+
+          mac:
+            events:
+              process: true
+              file: true
+              network: true
+            malware:
+              mode: "off"
+              blocklist: false
+              on_write_scan: false
+            memory_protection:
+              mode: "off"
+            behavior_protection:
+              mode: "off"
+              reputation_service: false
