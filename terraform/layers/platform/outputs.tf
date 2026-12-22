@@ -23,3 +23,13 @@ output "aws_region" {
   value       = var.aws_region
   description = "Region."
 }
+
+output "cloudtrail_log_group_name" {
+  description = "CloudWatch log group carrying the account audit trail. Point the Elastic integration's aws.cloudtrail data stream (aws-cloudwatch input) at this. Null when enable_cloudtrail is false."
+  value       = var.enable_cloudtrail ? aws_cloudwatch_log_group.cloudtrail[0].name : null
+}
+
+output "cloudtrail_bucket_name" {
+  description = "S3 bucket holding the raw trail files. Use this if you later move to the S3 + SQS ingest path."
+  value       = var.enable_cloudtrail ? aws_s3_bucket.cloudtrail[0].id : null
+}

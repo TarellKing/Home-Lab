@@ -1,0 +1,19 @@
+== probe ==
+[1] install aws integration package
+  install aws package                HTTP 200
+  aws package version                2.45.2
+[2] cloudtrail ingest pipelines registered
+  - logs-aws.cloudtrail-2.45.2
+  - logs-aws.cloudtrail-2.45.2-third-party
+[3] create an EQL sequence rule (the licence question)
+  create eql sequence rule           HTTP 200
+[4] create a threshold rule with cardinality
+  create threshold rule              HTTP 200
+[5] rule preview API (drives the evaluation harness)
+  preview rule                       HTTP 200
+      {"previewId":"2234a524-f01c-4dd6-b6af-57a54f8673b8","isAborted":null,"logKeys":1}
+[6] manual rule run support
+      {"id":"b0d3eb88-0d9e-4b80-9fb9-5dec2bda459e","type":"threshold","enabled":false}
+[7] cleanup
+  probe rules deleted                done
+== end ==

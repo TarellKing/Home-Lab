@@ -1,0 +1,159 @@
+# =============================================================================
+# DETONATION CATALOGUE
+# =============================================================================
+# Every rule in detections/rules/ names the technique that proves it. This file
+# is the other half of that contract: which techniques are approved to run,
+# which rule each one should light up, and what it costs.
+#
+# The runners only execute techniques listed here. That is deliberate --
+# Atomic Red Team ships destructive tests and Stratus Red Team creates real
+# billable infrastructure, so neither runner takes an arbitrary identifier
+# from the command line.
+#
+# safety:
+#   safe        no persistent change; cleanup is cosmetic
+#   reversible  changes state, cleanup restores it
+#   destructive removes or disables something; needs ALLOW_DESTRUCTIVE=1
+#
+# cost: rough USD for one detonate+cleanup cycle. Stratus techniques that warm
+# up EC2 or EBS are the only ones that are not effectively free.
+# =============================================================================
+
+atomic_red_team:
+  # Runs ON the honeynet instance via SSM. Target host must be enabled in
+  # catalog/hosts.yaml and reachable by Session Manager.
+  target: edge-01
+
+  techniques:
+    T1110.001:
+      name: Brute Force - Password Guessing
+      proves: host_sshd_password_bruteforce
+      safety: safe
+      note: >-
+        Generates failed sshd authentications in /var/log/secure. The honeynet
+        also receives this authentically from internet scanning, so a signal
+        here is only attributable to you if you check the timestamp.
+
+    T1136.001:
+      name: Create Account - Local Account
+      proves: host_local_account_created
+      safety: reversible
+      note: >-
+        Creates a local user. The atomic's own cleanup removes it; the
+        instance is disposable either way.
+
+    T1087.001:
+      name: Account Discovery - Local Account
+      proves: null
+      safety: safe
+      note: >-
+        No rule covers this yet. Listed so you can see what the stock Amazon
+        Linux audit configuration does and does not capture -- on a default
+        image, reading /etc/passwd produces nothing without an auditd watch.
+
+    T1053.003:
+      name: Scheduled Task/Job - Cron
+      proves: null
+      safety: reversible
+      note: >-
+        Writes a cron entry. crond logs the execution to /var/log/messages,
+        but the write itself is invisible without auditd. A rule for this is
+        worth adding once audit rules ship in user-data.
+
+    T1070.002:
+      name: Indicator Removal - Clear Linux Logs
+      proves: null
+      safety: destructive
+      note: >-
+        Truncates /var/log/secure and friends. This deletes evidence on the
+        instance -- but CloudWatch already has everything shipped before the
+        truncation, which is the whole argument for remote logging. Run it
+        once to demonstrate that, not routinely.
+
+stratus_red_team:
+  # Runs LOCALLY against AWS. Needs credentials with enough privilege to
+  # create the resources each technique warms up.
+  techniques:
+    aws.defense-evasion.cloudtrail-stop:
+      name: Stop CloudTrail logging
+      proves: cloudtrail_logging_disabled
+      safety: reversible
+      cost: 0.00
+      note: >-
+        Stratus warms up its OWN trail and stops that one. It does not touch a
+        trail you created. Verify this with `stratus show` before running if
+        the account has anything you care about.
+
+    aws.defense-evasion.cloudtrail-delete:
+      name: Delete a CloudTrail trail
+      proves: cloudtrail_logging_disabled
+      safety: destructive
+      cost: 0.00
+      note: Deletes the trail Stratus created during warm-up, not yours.
+
+    aws.persistence.iam-create-admin-user:
+      name: Create an administrative IAM user
+      proves: cloudtrail_iam_admin_user_created
+      safety: reversible
+      cost: 0.00
+      note: >-
+        Produces the full CreateUser -> AttachUserPolicy -> CreateAccessKey
+        sequence the rule matches.
+
+    aws.persistence.iam-backdoor-user:
+      name: Create access keys on an existing user
+      proves: null
+      safety: reversible
+      cost: 0.00
+      note: >-
+        Deliberately should NOT match cloudtrail_iam_admin_user_created --
+        it detonates only the CreateAccessKey leg. Use it as the negative
+        test that the sequence rule is specific rather than greedy.
+
+    aws.exfiltration.ec2-share-ebs-snapshot:
+      name: Share an EBS snapshot with an external account
+      proves: cloudtrail_ebs_snapshot_shared_externally
+      safety: reversible
+      cost: 0.05
+      note: Warms up a small volume and snapshot; both removed on cleanup.
+
+    aws.credential-access.secretsmanager-retrieve-secrets:
+      name: Retrieve many Secrets Manager secrets
+      proves: cloudtrail_secrets_mass_retrieval
+      safety: reversible
+      cost: 0.02
+      note: >-
+        Creates several secrets then reads them all. Secrets Manager bills per
+        secret per month, prorated -- cleanup matters here.
+
+    aws.discovery.ec2-enumerate-from-instance:
+      name: Execute discovery commands using an EC2 instance role
+      proves: cloudtrail_enumeration_burst
+      safety: reversible
+      cost: 0.02
+      note: >-
+        Warms up its own EC2 instance and runs discovery APIs from its role, so
+        it does not need the honeynet deployed. This is the container-to-cloud
+        pivot scenario the rule's triage guide describes.
+
+    aws.credential-access.secretsmanager-batch-retrieve-secrets:
+      name: Retrieve many secrets in a single batch call
+      proves: null
+      safety: reversible
+      cost: 0.02
+      note: >-
+        NEGATIVE TEST for a known gap. cloudtrail_secrets_mass_retrieval counts
+        GetSecretValue events, so a single BatchGetSecretValue retrieving many
+        secrets produces one event and slips under the threshold. This
+        technique detonates exactly that. If the rule does NOT fire here, the
+        gap documented in the rule is confirmed real rather than theoretical --
+        which is the point of running it.
+
+    aws.credential-access.ec2-get-password-data:
+      name: Retrieve EC2 Windows password data
+      proves: null
+      safety: safe
+      cost: 0.00
+      note: >-
+        No rule yet. A good next one: GetPasswordData in bulk is a reliable
+        credential-access signal with almost no legitimate use.

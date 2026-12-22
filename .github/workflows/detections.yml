@@ -1,0 +1,130 @@
+name: detections-ci
+
+# Lints every detection rule on push and PR. No credentials and no network:
+# validation resolves log groups from catalog/*.yaml locally, so a rule that
+# names a service which does not exist -- or one whose telemetry never reaches
+# CloudWatch -- fails here rather than being deployed into a blind spot.
+#
+# Deployment is deliberately NOT automated. The Kibana instance lives on a
+# tailnet with no public ingress, so there is nothing for a GitHub runner to
+# reach. Rules are deployed from the box with `make detections-deploy`.
+
+on:
+  pull_request:
+    paths:
+      - "detections/**"
+      - "catalog/**"
+      - ".github/workflows/detections.yml"
+  push:
+    branches: [main]
+    paths:
+      - "detections/**"
+      - "catalog/**"
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: install deps
+        run: pip install --quiet pyyaml requests
+
+      - name: validate rules
+        run: python detections/dac.py validate
+
+      - name: show derived log groups
+        run: python detections/dac.py groups
+
+      - name: byte-compile the tooling
+        run: python -m compileall -q detections/
+
+      - name: rules must render to a valid payload
+        run: |
+          python - <<'PY'
+          import json, sys
+          sys.path.insert(0, ".")
+          from detections.lib.catalog import Catalog
+          from detections.lib.rules import load_all
+
+          catalog = Catalog.load()
+          failed = 0
+          for rule in load_all():
+              try:
+                  payload = rule.to_payload(catalog)
+                  json.dumps(payload)
+              except Exception as exc:
+                  print(f"FAIL {rule.path.name}: {exc}")
+                  failed += 1
+          print(f"rendered {len(load_all()) - failed} payload(s) cleanly")
+          sys.exit(1 if failed else 0)
+          PY
+
+      - name: every rule must declare how it is proved
+        run: |
+          python - <<'PY'
+          import sys
+          sys.path.insert(0, ".")
+          from detections.lib.rules import load_all
+
+          missing = [
+              r.path.name for r in load_all()
+              if not r.raw.get("detonate")
+          ]
+          if missing:
+              print("rules with no `detonate:` block -- there is no way to "
+                    "prove these fire:")
+              for name in missing:
+                  print(f"  - {name}")
+              sys.exit(1)
+          print("every rule declares a detonation path")
+          PY
+
+  catalogue:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: install deps
+        run: pip install --quiet pyyaml
+
+      - name: detonation catalogue must reference real rules
+        run: |
+          python - <<'PY'
+          import sys, yaml
+          sys.path.insert(0, ".")
+          from pathlib import Path
+          from detections.lib.rules import load_all
+
+          rule_stems = {r.path.stem for r in load_all()}
+          cat = yaml.safe_load(Path("detections/detonate/techniques.yml").read_text())
+
+          problems = []
+          for tool_key in ("atomic_red_team", "stratus_red_team"):
+              for tid, entry in (cat.get(tool_key, {}).get("techniques") or {}).items():
+                  proves = entry.get("proves")
+                  if proves and proves not in rule_stems:
+                      problems.append(
+                          f"{tool_key}/{tid} claims to prove {proves!r}, "
+                          f"which is not a rule file"
+                      )
+                  if not entry.get("safety"):
+                      problems.append(f"{tool_key}/{tid} has no safety rating")
+
+          if problems:
+              for p in problems:
+                  print(f"  - {p}")
+              sys.exit(1)
+          print("detonation catalogue is consistent with the rule set")
+          PY
