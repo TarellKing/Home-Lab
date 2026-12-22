@@ -67,6 +67,66 @@ jobs:
           sys.exit(1 if failed else 0)
           PY
 
+      - name: Fleet package policies must render to a valid payload
+        run: |
+          python - <<'PY'
+          import json, sys
+          sys.path.insert(0, ".")
+          from detections.lib.catalog import Catalog
+          from detections.lib import fleet
+
+          catalog = Catalog.load()
+          policies = fleet.load_all()
+          if not policies:
+              print("no Fleet package policies found in detections/fleet/")
+              sys.exit(1)
+
+          failed = 0
+          for pol in policies:
+              try:
+                  json.dumps(pol.to_payload(catalog))
+              except Exception as exc:
+                  print(f"FAIL {pol.path.name}: {exc}")
+                  failed += 1
+
+          # The full API format, never the simplified one -- the two cannot be
+          # mixed and the API's error for a mix does not say so.
+          for pol in policies:
+              payload = pol.to_payload(catalog)
+              if not isinstance(payload["inputs"], list):
+                  print(f"FAIL {pol.path.name}: inputs must be a list")
+                  failed += 1
+              for var in payload["vars"].values():
+                  if not (isinstance(var, dict) and "type" in var and "value" in var):
+                      print(f"FAIL {pol.path.name}: var not in full format: {var!r}")
+                      failed += 1
+
+          print(f"rendered {len(policies) - failed} Fleet payload(s) cleanly")
+          sys.exit(1 if failed else 0)
+          PY
+
+      - name: Fleet subscriptions must stay disjoint across environments
+        run: |
+          python - <<'PY'
+          import sys
+          sys.path.insert(0, ".")
+          from detections.lib.catalog import Catalog
+          from detections.lib import fleet
+
+          policies = fleet.load_all()
+          failed = 0
+          # The overlap bug is environment-independent, so prove it for more
+          # than the default slug.
+          for env in ("dev", "prod", "staging"):
+              problems = fleet.check_disjoint(policies, Catalog.load(environment=env))
+              for p in problems:
+                  print(f"FAIL [{env}] {p}")
+                  failed += 1
+          print("Fleet subscriptions are disjoint in every environment checked"
+                if not failed else "")
+          sys.exit(1 if failed else 0)
+          PY
+
       - name: every rule must declare how it is proved
         run: |
           python - <<'PY'

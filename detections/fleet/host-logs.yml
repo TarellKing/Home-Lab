@@ -1,0 +1,40 @@
+# Honeynet host OS logs -- secure, messages, audit, docker, cloud-init.
+#
+# Same shape as service-logs.yml with a different prefix. The split into two
+# inputs is not cosmetic: a single `/honeynet/<env>/` prefix also matches the
+# CloudTrail log group, which would ingest every CloudTrail event twice --
+# once parsed as `aws.cloudtrail` and once raw as `aws.cloudwatch_logs`.
+
+id: adir-aws-host-logs
+name: aws-honeynet-host-logs
+description: Raw host logs (secure/audit/messages/docker) from honeynet hosts
+agent_policy: adir-aws
+namespace: default
+
+package:
+  name: aws
+  version: 2.45.2
+
+vars:
+  shared_credential_file: /usr/share/elastic-agent/.aws/credentials
+  credential_profile_name: default
+  default_region: us-east-1
+
+inputs:
+  - type: aws-cloudwatch
+    policy_template: cloudwatch
+    streams:
+      - dataset: aws.cloudwatch_logs
+        source:
+          host_prefix: true         # -> log_group_name_prefix: /honeynet/<env>/host/
+        vars:
+          region_name: us-east-1
+          start_position: beginning
+          scan_frequency: 1m
+          # `api_timeput` is spelled that way in the aws package manifest.
+          # It is a typo upstream, not here; the correct spelling is ignored.
+          api_timeput: 120s
+          api_sleep: 200ms
+          tags: [forwarded, aws-cloudwatch-logs, honeynet]
+          preserve_original_event: false
+          data_stream.dataset: aws.cloudwatch_logs

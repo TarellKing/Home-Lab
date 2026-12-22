@@ -1,0 +1,41 @@
+# CloudTrail -- the AWS control plane.
+#
+# This is the input the four `cloudtrail_*` rules depend on. It must write the
+# `aws.cloudtrail` dataset: those rules scope on `event.dataset ==
+# "aws.cloudtrail"`, so an agent shipping the generic `aws.cloudwatch_logs`
+# dataset from the same log group looks healthy and fires nothing.
+#
+# `log_group_name` (exact, not a prefix) is deliberate -- see the disjointness
+# note in detections/lib/fleet.py.
+
+id: adir-aws-cloudtrail
+name: aws-honeynet-cloudtrail
+description: Parsed CloudTrail from the honeynet CloudWatch log group
+agent_policy: adir-aws
+namespace: default
+
+package:
+  name: aws
+  version: 2.45.2
+
+# Package-level credentials. The agent reads a mounted profile rather than
+# environment keys; see stack/.
+vars:
+  shared_credential_file: /usr/share/elastic-agent/.aws/credentials
+  credential_profile_name: default
+  default_region: us-east-1
+
+inputs:
+  - type: aws-cloudwatch
+    policy_template: cloudtrail
+    streams:
+      - dataset: aws.cloudtrail
+        source:
+          cloudtrail: true          # -> log_group_name: /honeynet/<env>/cloudtrail
+        vars:
+          region_name: us-east-1
+          start_position: beginning
+          scan_frequency: 1m
+          tags: [forwarded, aws-cloudtrail, honeynet]
+          preserve_original_event: false
+          actor_target_mapping: true

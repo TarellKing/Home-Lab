@@ -26,6 +26,10 @@ HOST_LOG_GROUP = "/honeynet/{env}/host/{host}/{stream}"
 HOST_LOG_STREAMS = ["messages", "secure", "cloud-init", "docker", "audit"]
 # -----------------------------------------------------------------------------
 
+# The trail's own log group is created by the platform layer rather than the
+# catalog module -- keep in step with terraform/layers/platform/cloudtrail.tf.
+CLOUDTRAIL_LOG_GROUP = "/honeynet/{env}/cloudtrail"
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_ENV = os.environ.get("HONEYNET_ENV", "dev")
 
@@ -144,6 +148,20 @@ class Catalog:
     def format_of(self, service: str, stream: str) -> str:
         return self.log_groups[f"service:{service}/{stream}"].fmt
 
+    # -- subscriptions ---------------------------------------------------
+    # Rules resolve one concrete log group. Fleet subscribes to CloudWatch by
+    # *prefix*, so the prefix is sliced off the same template the concrete
+    # paths come from. Writing it out a second time is how a Fleet input
+    # silently stops covering the groups the rules read.
+    def service_log_group_prefix(self) -> str:
+        return _prefix_before(SERVICE_LOG_GROUP, "service", self.environment)
+
+    def host_log_group_prefix(self) -> str:
+        return _prefix_before(HOST_LOG_GROUP, "host", self.environment)
+
+    def cloudtrail_log_group(self) -> str:
+        return CLOUDTRAIL_LOG_GROUP.format(env=self.environment)
+
     # -- reporting -------------------------------------------------------
     def stdout_only_services(self) -> list[str]:
         """Services whose telemetry never reaches CloudWatch."""
@@ -155,6 +173,19 @@ class Catalog:
 
     def all_paths(self) -> list[str]:
         return sorted(lg.path for lg in self.log_groups.values())
+
+
+def _prefix_before(template: str, placeholder: str, env: str) -> str:
+    """The leading literal of a log group template, with {env} resolved.
+
+    _prefix_before(SERVICE_LOG_GROUP, "service", "dev") -> /honeynet/dev/service/
+    """
+    head, sep, _ = template.partition("{" + placeholder + "}")
+    if not sep:
+        raise CatalogError(
+            f"template {template!r} has no {{{placeholder}}} placeholder"
+        )
+    return head.format(env=env)
 
 
 def _read_yaml(path: Path) -> dict:

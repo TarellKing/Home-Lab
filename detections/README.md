@@ -14,6 +14,14 @@ carries a `detonate:` block naming the technique that makes it fire. CI fails
 if a rule has no such block, because a detection nobody has ever seen trigger
 is a guess.
 
+The third idea: **the input that feeds a rule is code too.** The Fleet package
+policies in `fleet/` decide which log groups reach the stack and under which
+dataset. They used to live only in the running cluster, which meant a stack
+rebuild silently lost them — and a wrong one cannot be fixed downstream,
+because a rule scoped on `event.dataset == "aws.cloudtrail"` cannot fire if
+the agent ships the same bytes as `aws.cloudwatch_logs`, and the agent reports
+healthy either way.
+
 ---
 
 ## Layout
@@ -25,8 +33,10 @@ detections/
     catalog.py              log group derivation (mirrors the Terraform module)
     rules.py                rule loading, validation, rendering
     kibana.py               detection engine + Elasticsearch client
+    fleet.py                Fleet package policy loading, validation, drift
   pipelines/
     logs-aws.cloudwatch_logs@custom.json
+  fleet/*.yml               one Fleet package policy per file
   rules/*.yml               one rule per file
   detonate/
     techniques.yml          approved emulation techniques
@@ -47,11 +57,17 @@ export ELASTICSEARCH_URL=http://localhost:9200
 Then:
 
 ```bash
-make detections-validate     # no network, safe anywhere
+make detections-validate     # no network, safe anywhere: rules AND Fleet policies
+make fleet-apply             # upsert the Fleet package policies
 make detections-pipeline     # install the ingest pipeline (once)
 make detections-deploy       # upsert all rules
-make detections-status       # git vs deployed
+make fleet-status            # Fleet: git vs live
+make detections-status       # rules: git vs deployed
 ```
+
+That order is the order the data flows in: Fleet decides what arrives, the
+pipeline parses it, the rules read it. Rebuilding the stack means running all
+four.
 
 `deploy` is idempotent. It upserts by `rule_id`, so running it twice changes
 nothing and editing a rule in Kibana then redeploying restores git as truth.
@@ -63,11 +79,11 @@ nothing and editing a rule in Kibana then redeploying restores git as truth.
 
 Two independent paths, and rules declare which one they read:
 
-| `source:` | Index | Carries |
-|---|---|---|
-| `service:` + `stream:` | `logs-aws.cloudwatch_logs-*` | What attackers do to the honeypot services |
-| `host:` + `stream:` | `logs-aws.cloudwatch_logs-*` | What happens on the instance OS |
-| `cloudtrail: true` | `logs-aws.cloudtrail-*` | What is done to the AWS account |
+| `source:` | Index | Fleet input | Carries |
+|---|---|---|---|
+| `service:` + `stream:` | `logs-aws.cloudwatch_logs-*` | `fleet/service-logs.yml` | What attackers do to the honeypot services |
+| `host:` + `stream:` | `logs-aws.cloudwatch_logs-*` | `fleet/host-logs.yml` | What happens on the instance OS |
+| `cloudtrail: true` | `logs-aws.cloudtrail-*` | `fleet/cloudtrail.yml` | What is done to the AWS account |
 
 That third row is a different attack surface, not a nicety. An actor who
 steals the instance role and starts calling IAM leaves no trace at all in a
@@ -120,6 +136,62 @@ the environment slug.
 One consequence worth knowing: the pipeline runs at ingest, so changing it does
 not reparse documents already indexed. Reindex if you need old data to match a
 new field.
+
+### Fleet inputs
+
+`fleet/` holds one file per Elastic Fleet package policy on the `adir-aws`
+agent policy. **Fleet policy is code**: the live cluster is no longer the only
+place the ingest wiring exists, and a rebuilt stack is reconstructed from
+these files rather than from memory.
+
+| File | Policy | Subscribes to | Dataset |
+|---|---|---|---|
+| `cloudtrail.yml` | `adir-aws-cloudtrail` | `/honeynet/<env>/cloudtrail` (exact) | `aws.cloudtrail` |
+| `service-logs.yml` | `adir-aws-cloudwatch` | `/honeynet/<env>/service/` (prefix) | `aws.cloudwatch_logs` |
+| `host-logs.yml` | `adir-aws-host-logs` | `/honeynet/<env>/host/` (prefix) | `aws.cloudwatch_logs` |
+
+```bash
+make fleet-status                          # drift report, read-only
+python3 detections/dac.py fleet-apply --dry-run
+make fleet-apply                           # idempotent upsert
+```
+
+`fleet-apply` creates a policy when it is absent and updates it when present,
+keyed on the `id:` in the file — so git owns the identifier, and applying
+twice changes nothing but the revision counter. `fleet-status` compares only
+what the files declare; `compiled_stream`, stream ids and revisions are things
+Fleet derives on read, and comparing them would make every policy look
+permanently dirty.
+
+Like a rule, a policy file never writes a log group path. It names the
+subscription — `cloudtrail: true`, `service_prefix: true`, `host_prefix: true`
+— and `lib/catalog.py` resolves it for the current `--env`. The prefixes are
+sliced off the same templates the rules resolve concrete paths from, so a
+Fleet input cannot quietly stop covering the groups the rules read. Setting
+`log_group_name` or `log_group_name_prefix` by hand is a validation error.
+
+**Why three inputs and not one.** The prefixes must stay disjoint. A single
+`/honeynet/<env>/` prefix also matches the CloudTrail log group, so every
+CloudTrail event would arrive twice — once parsed as `aws.cloudtrail` by the
+cloudtrail input and once raw as `aws.cloudwatch_logs` by the prefix one,
+quietly breaking any rule that counts events. `make detections-validate`
+fails if any two subscriptions overlap, so collapsing them is caught in CI
+with no cluster to talk to.
+
+Two things about the Fleet package policy API worth knowing before editing
+`lib/fleet.py`, both documented in its module docstring because both cost real
+time:
+
+1. The API accepts a *simplified* format (inputs as an object, vars as bare
+   scalars) and a *full* format (inputs as an array, vars as
+   `{type, value}`). It does not accept a mix, and the error for a mix does
+   not say so. This tooling always emits the full format, which is also what
+   the API returns on read.
+2. Creating through the simplified format triggers validation of inputs the
+   policy does not even enable — the `aws` package's securityhub, inspector
+   and guardduty inputs each demand required vars, and the create is rejected
+   for missing vars on inputs that are switched off. The full format does not
+   do this.
 
 ---
 
@@ -297,6 +369,14 @@ hours of exposure — the most honest test data available.
   `cloudtrail_secrets_mass_retrieval` — one API call can retrieve twenty
   secrets and produce one event. Documented in the rule itself.
 - **No ATT&CK coverage map.** Ten rules is not coverage; it is a start.
+- **Fleet policy is code, the rest of the stack wiring is not.** `fleet/`
+  covers the three package policies on `adir-aws`. The agent policy itself,
+  enrollment tokens and the Elasticsearch output are still created by hand in
+  `stack/`, so a rebuild needs those steps before `make fleet-apply` has an
+  agent policy to attach to. `fleet-status` reports a live package policy on a
+  managed agent policy that no file declares, which is the specific drift that
+  went unnoticed before — but it cannot report an agent policy that does not
+  exist yet.
 
 ## Why not Elastic's own detection-rules tooling
 

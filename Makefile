@@ -46,6 +46,7 @@ DAC := python3 detections/dac.py
         up down status destroy-all \
         detections-validate detections-groups detections-pipeline \
         detections-deploy detections-status detections-preview \
+        fleet-apply fleet-status \
         detonate-list
 
 help:
@@ -62,6 +63,8 @@ help:
 	@echo "  make detections-pipeline   install the ingest pipeline"
 	@echo "  make detections-deploy     upsert rules into Kibana"
 	@echo "  make detections-status     git vs deployed"
+	@echo "  make fleet-apply           upsert Fleet package policies"
+	@echo "  make fleet-status          Fleet: git vs live"
 	@echo "  make detections-preview    dry-run rules against real data"
 	@echo "  make detonate-list         approved emulation techniques"
 
@@ -155,6 +158,14 @@ detections-status:
 
 detections-preview:
 	$(DAC) preview
+
+# The Fleet inputs that feed the rules. Validated by detections-validate
+# alongside them, because a rule is only as good as the input behind it.
+fleet-apply: detections-validate
+	$(DAC) fleet-apply
+
+fleet-status:
+	$(DAC) fleet-status
 
 detonate-list:
 	@echo "=== Atomic Red Team (runs on the honeynet host) ==="

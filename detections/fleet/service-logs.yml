@@ -1,0 +1,40 @@
+# Honeynet service logs -- apache access, mysql general, redis, and whatever
+# else the catalog gives a file log to.
+#
+# Subscribes by prefix, so a new service in catalog/services.yaml is collected
+# with no change here. The prefix is derived from the same template the rules
+# resolve individual paths from, so the two cannot drift apart.
+
+id: adir-aws-cloudwatch
+name: aws-honeynet-service-logs
+description: Raw service logs (apache/mysql/redis) from honeynet hosts
+agent_policy: adir-aws
+namespace: default
+
+package:
+  name: aws
+  version: 2.45.2
+
+vars:
+  shared_credential_file: /usr/share/elastic-agent/.aws/credentials
+  credential_profile_name: default
+  default_region: us-east-1
+
+inputs:
+  - type: aws-cloudwatch
+    policy_template: cloudwatch
+    streams:
+      - dataset: aws.cloudwatch_logs
+        source:
+          service_prefix: true      # -> log_group_name_prefix: /honeynet/<env>/service/
+        vars:
+          region_name: us-east-1
+          start_position: beginning
+          scan_frequency: 1m
+          # `api_timeput` is spelled that way in the aws package manifest.
+          # It is a typo upstream, not here; the correct spelling is ignored.
+          api_timeput: 120s
+          api_sleep: 200ms
+          tags: [forwarded, aws-cloudwatch-logs, honeynet]
+          preserve_original_event: false
+          data_stream.dataset: aws.cloudwatch_logs

@@ -11,6 +11,9 @@ dac -- detection as code for the Home-Lab honeynet.
     pipeline    install the custom ingest pipeline
     prune       delete deployed rules that no longer exist in git
 
+    fleet-apply   upsert the Fleet package policies that feed the rules
+    fleet-status  compare the Fleet policies in git against the live cluster
+
 Rules are exercised with real adversary emulation, not synthetic documents --
 see detections/detonate/. Atomic Red Team produces host telemetry on the
 honeynet instance; Stratus Red Team produces AWS control-plane telemetry in
@@ -29,6 +32,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
+from detections.lib import fleet  # noqa: E402
 from detections.lib import kibana  # noqa: E402
 from detections.lib.catalog import Catalog, CatalogError  # noqa: E402
 from detections.lib.rules import RuleError, load_all  # noqa: E402
@@ -81,7 +85,39 @@ def cmd_validate(args) -> int:
             print(f"         - {s}")
         print("         A CloudWatch rule against these can never fire.")
 
+    # The rules are only as good as the inputs that feed them, so the Fleet
+    # policies are linted by the same no-network command.
+    failures += _validate_fleet(catalog)
+
     return 1 if failures else 0
+
+
+def _validate_fleet(catalog: Catalog) -> int:
+    policies = fleet.load_all()
+    print()
+    if not policies:
+        print(f"{WARN} no Fleet package policies in detections/fleet/")
+        return 0
+
+    failures = 0
+    for pol in policies:
+        problems = pol.validate(catalog)
+        if problems:
+            failures += 1
+            print(f"{BAD} {pol.path.name}")
+            for p in problems:
+                print(f"         - {p}")
+        else:
+            subs = ", ".join(v for _, v in pol.subscriptions(catalog))
+            print(f"{OK} {pol.path.name:<46} -> {subs}")
+
+    overlaps = fleet.check_disjoint(policies, catalog)
+    for problem in overlaps:
+        print(f"{BAD} {problem}")
+    failures += len(overlaps)
+
+    print(f"{len(policies) - failures}/{len(policies)} Fleet policies valid")
+    return failures
 
 
 # -- render ---------------------------------------------------------------
@@ -257,6 +293,117 @@ def cmd_pipeline(args) -> int:
     return 0
 
 
+# -- fleet ----------------------------------------------------------------
+def _fleet_checked(catalog: Catalog) -> list:
+    """Load the policies and refuse to go near Fleet if any is invalid."""
+    policies = fleet.load_all()
+    if not policies:
+        raise fleet.FleetError(fleet.FLEET_DIR, "no package policy files found")
+
+    bad = 0
+    for pol in policies:
+        for problem in pol.validate(catalog):
+            print(f"{BAD} {pol.path.name}: {problem}")
+            bad += 1
+    for problem in fleet.check_disjoint(policies, catalog):
+        print(f"{BAD} {problem}")
+        bad += 1
+
+    if bad:
+        raise fleet.FleetError(
+            fleet.FLEET_DIR, f"{bad} problem(s); run `dac validate`"
+        )
+    return policies
+
+
+def cmd_fleet_apply(args) -> int:
+    catalog = Catalog.load(environment=args.env)
+    policies = _fleet_checked(catalog)
+    live = {p["id"]: p for p in kibana.list_package_policies()}
+
+    for pol in policies:
+        payload = pol.to_payload(catalog)
+
+        if args.dry_run:
+            verb = "update" if pol.policy_id in live else "create"
+            print(f"would {verb}: {pol.policy_id}  {pol.name}")
+            if args.verbose:
+                print(json.dumps(payload, indent=2))
+            continue
+
+        if pol.policy_id in live:
+            kibana.update_package_policy(pol.policy_id, payload)
+            print(f"{OK} updated {pol.policy_id:<24} {pol.name}")
+        else:
+            kibana.create_package_policy(pol.policy_id, payload)
+            print(f"{OK} created {pol.policy_id:<24} {pol.name}")
+
+    if not args.dry_run:
+        print()
+        print(f"applied {len(policies)} package policy(ies) to Fleet "
+              f"(environment: {catalog.environment})")
+        print("The agent picks up the new revision on its next checkin; "
+              "`dac fleet-status` confirms.")
+    return 0
+
+
+def cmd_fleet_status(args) -> int:
+    catalog = Catalog.load(environment=args.env)
+    policies = fleet.load_all()
+    if not policies:
+        print("no package policy files in detections/fleet/")
+        return 1
+
+    local = {p.policy_id: p for p in policies}
+    live_all = kibana.list_package_policies()
+    live = {p["id"]: p for p in live_all}
+
+    # Anything else riding the same agent policies is drift too -- an input
+    # nobody declared is exactly how the cluster drifted from git before.
+    agent_policies = {p.agent_policy for p in policies}
+    unmanaged = [
+        p for p in live_all
+        if p["id"] not in local
+        and agent_policies & set(p.get("policy_ids") or [p.get("policy_id")])
+    ]
+
+    print(f"in git:    {len(local)}")
+    print(f"live:      {len(live_all)} package policy(ies) in Fleet")
+    print(f"env:       {catalog.environment}")
+    print()
+
+    drifted = 0
+    for pid, pol in local.items():
+        if pid not in live:
+            drifted += 1
+            print(f"{WARN} absent from Fleet: {pol.name} ({pid})"
+                  f"  (run: dac fleet-apply)")
+            continue
+        problems = pol.drift_against(live[pid], catalog)
+        if problems:
+            drifted += 1
+            print(f"{WARN} drift  {pol.name}")
+            for problem in problems:
+                print(f"         - {problem}")
+        else:
+            subs = ", ".join(v for _, v in pol.subscriptions(catalog))
+            print(f"{OK} synced {pol.name:<28} {subs}")
+
+    for p in unmanaged:
+        drifted += 1
+        print(f"{WARN} live but not in git: {p['name']} ({p['id']}) on "
+              f"{p.get('policy_ids') or p.get('policy_id')}")
+        print("         Add a file for it in detections/fleet/ or delete it "
+              "in Fleet; an undeclared input is how this drifted before.")
+
+    print()
+    if drifted:
+        print(f"{drifted} package policy(ies) differ from git")
+    else:
+        print("Fleet matches git.")
+    return 1 if drifted else 0
+
+
 # -- prune ----------------------------------------------------------------
 def cmd_prune(args) -> int:
     rules = load_all()
@@ -311,6 +458,16 @@ def main() -> int:
     sub.add_parser("pipeline", help="install the custom ingest pipeline"
                    ).set_defaults(func=cmd_pipeline)
 
+    p = sub.add_parser("fleet-apply",
+                       help="upsert Fleet package policies (idempotent)")
+    p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--verbose", action="store_true",
+                   help="with --dry-run, print the rendered payloads")
+    p.set_defaults(func=cmd_fleet_apply)
+
+    sub.add_parser("fleet-status", help="Fleet: git vs live").set_defaults(
+        func=cmd_fleet_status)
+
     p = sub.add_parser("prune", help="delete deployed rules absent from git")
     p.add_argument("--dry-run", action="store_true")
     p.set_defaults(func=cmd_prune)
@@ -318,7 +475,8 @@ def main() -> int:
     args = ap.parse_args()
     try:
         return args.func(args)
-    except (kibana.KibanaError, CatalogError, RuleError) as exc:
+    except (kibana.KibanaError, CatalogError, RuleError,
+            fleet.FleetError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
