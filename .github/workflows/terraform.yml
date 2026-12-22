@@ -1,7 +1,13 @@
 name: terraform-ci
 
-# Format + validate both layers on every push/PR. No AWS credentials required:
-# validation runs with -backend=false, so it never touches your account.
+# Format + validate every Terraform root on each push/PR. No AWS credentials
+# required: validation runs with -backend=false, so it never touches your
+# account.
+#
+# The roots do not share a parent -- the deployable layers live under
+# terraform/layers/, while the org layer sits at terraform/org -- so the matrix
+# carries an explicit directory per entry rather than interpolating a name into
+# a fixed prefix.
 on:
   pull_request:
   push:
@@ -12,10 +18,19 @@ permissions:
 
 jobs:
   validate:
+    name: validate (${{ matrix.name }})
     runs-on: ubuntu-latest
     strategy:
+      # Report every root's result, not just the first failure.
+      fail-fast: false
       matrix:
-        layer: [platform, honeynet]
+        include:
+          - name: platform
+            dir: terraform/layers/platform
+          - name: honeynet
+            dir: terraform/layers/honeynet
+          - name: org
+            dir: terraform/org
     steps:
       - uses: actions/checkout@v4
       - uses: hashicorp/setup-terraform@v3
@@ -23,10 +38,10 @@ jobs:
           terraform_version: 1.9.8
 
       - name: fmt
-        run: terraform -chdir=terraform/layers/${{ matrix.layer }} fmt -check -recursive
+        run: terraform -chdir=${{ matrix.dir }} fmt -check -recursive
 
       - name: init (no backend)
-        run: terraform -chdir=terraform/layers/${{ matrix.layer }} init -backend=false
+        run: terraform -chdir=${{ matrix.dir }} init -backend=false
 
       - name: validate
-        run: terraform -chdir=terraform/layers/${{ matrix.layer }} validate
+        run: terraform -chdir=${{ matrix.dir }} validate
