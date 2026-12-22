@@ -20,13 +20,16 @@ Two Terraform layers, applied in order:
 
 | Layer | Lifecycle | Contains |
 |-------|-----------|----------|
-| **`platform/`** | Persistent — you rarely destroy it | CloudWatch **log groups** (one per service/host log stream) + the honeypot **IAM role/instance profile** |
+| **`platform/`** | Persistent — you rarely destroy it | CloudWatch **log groups** (one per service/host log stream), the account **CloudTrail**, and the honeypot **IAM role/instance profile** |
 | **`honeynet/`** | Disposable — tear down anytime | The **security group** and the **EC2 instance(s)** that actually run the honeypots |
 
 Both layers read the same **catalog** (`catalog/*.yaml`). That's what keeps the
 firewall rules and the log groups from ever drifting apart, and it's why
 `make down` can delete every server while every log group — and all its history
 — stays exactly where it was for next time.
+
+The detection rules read that same catalog, so a rule can't name a log group
+nothing writes to — validation fails instead of deploying into a blind spot.
 
 ```
 catalog/
@@ -37,9 +40,30 @@ services/
   ...
 terraform/
   modules/catalog/  # parses the YAML (creates no AWS resources)
-  layers/platform/  # persistent: log groups + IAM
+  layers/platform/  # persistent: log groups + CloudTrail + IAM
   layers/honeynet/  # disposable: security group + EC2
+detections/         # detection-as-code: rules, ingest pipeline, emulation
+  rules/            #   one YAML file per rule
+  detonate/         #   Atomic Red Team + Stratus Red Team runners
+  dac.py            #   validate | deploy | status | preview | pipeline
+stack/              # the Elastic stack that consumes all of the above
+docs/               # architecture, roadmap, safety model
+scripts/            # check-prereqs, new-service
 ```
+
+Everything the project needs now lives in this one repo. The Elastic stack used
+to sit outside it at `~/adir-stack` with no version control; it is `stack/`.
+
+Start with [`scripts/check-prereqs.sh`](scripts/check-prereqs.sh) — it tells you
+what's missing before a deploy fails halfway through.
+
+| Read next | For |
+|---|---|
+| [`docs/roadmap.md`](docs/roadmap.md) | what's built, what isn't, what's blocking |
+| [`docs/architecture.md`](docs/architecture.md) | why it's shaped this way, and the known gaps |
+| [`docs/safety.md`](docs/safety.md) | the bait credentials and emulation blast radius |
+| [`detections/README.md`](detections/README.md) | writing and proving a rule |
+| [`stack/README.md`](stack/README.md) | running the SIEM |
 
 ---
 
