@@ -1,0 +1,21 @@
+# Paste under `services:` in catalog/services.yaml. Rename the key to duplicate.
+  apache-legacy:
+    enabled: true
+    description: "Apache httpd 2.4.49 with a permissive config. Genuinely exploitable."
+    image: httpd:2.4.49
+    weakness:
+      class: cve
+      ref: CVE-2021-41773
+      notes: >-
+        Path traversal via encoded ../ against an aliased directory. With
+        mod_cgi enabled this becomes unauthenticated RCE as the httpd user.
+    config_dir: apache-legacy
+    config_mounts:
+      - { file: httpd.conf, target: /usr/local/apache2/conf/httpd.conf }
+      - { file: index.html, target: /usr/local/apache2/htdocs/index.html }
+    ports:
+      - { container: 80, host: 80, protocol: tcp, exposure: public }
+    logs:
+      - { name: access, container_path: /usr/local/apache2/logs/access_log, format: clf }
+      - { name: error,  container_path: /usr/local/apache2/logs/error_log,  format: apache-error }
+    env: {}

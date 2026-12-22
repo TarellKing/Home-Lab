@@ -42,3 +42,15 @@ hosts:
       - mysql-default-creds
       - redis-no-auth
       - postgres-trust-auth
+
+  vuln-app-01:
+    enabled: false   # STAGED. Flip to true + `make honeynet-apply` to deploy.
+    description: "Staged multi-vuln app box: weak SSH, weak public MySQL, Apache RCE, and a SQL-injectable web app."
+    instance_type: t3.small
+    subnet: public
+    root_volume_gb: 30
+    services:
+      - ssh-weak-creds   # weak SSH password  (tcp/22)
+      - webapp-db        # weak MySQL root pw, public  (tcp/3306)
+      - apache-legacy    # CVE-2021-41773 RCE  (tcp/80)
+      - sqli-webapp      # SQL injection login  (tcp/8080)

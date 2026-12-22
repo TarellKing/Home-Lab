@@ -11,6 +11,7 @@
 #   make up            # rebuild -- same log groups, pipeline still works
 # =============================================================================
 
+ORG      := terraform/org
 PLATFORM := terraform/layers/platform
 HONEYNET := terraform/layers/honeynet
 TF := terraform
@@ -39,6 +40,7 @@ export TF_VAR_aws_region            = $(AWS_REGION)
 DAC := python3 detections/dac.py
 
 .PHONY: help fmt validate \
+        org-init org-plan org-apply \
         platform-init platform-plan platform-apply platform-destroy \
         honeynet-init honeynet-plan honeynet-apply honeynet-destroy \
         up down status destroy-all \
@@ -47,6 +49,7 @@ DAC := python3 detections/dac.py
         detonate-list
 
 help:
+	@echo "Org guardrails:      make org-init org-plan org-apply  (once, mgmt acct)"
 	@echo "Setup (run once):    make platform-init honeynet-init"
 	@echo "Bring lab up:        make up"
 	@echo "Tear lab down:       make down        (keeps logs)"
@@ -63,12 +66,35 @@ help:
 	@echo "  make detonate-list         approved emulation techniques"
 
 fmt:
+	$(TF) -chdir=$(ORG) fmt -recursive
 	$(TF) -chdir=$(PLATFORM) fmt -recursive
 	$(TF) -chdir=$(HONEYNET) fmt -recursive
 
 validate:
+	$(TF) -chdir=$(ORG) validate
 	$(TF) -chdir=$(PLATFORM) validate
 	$(TF) -chdir=$(HONEYNET) validate
+
+# --- org (management account: guardrails, budgets, the honeynet account) -----
+# Runs against the ORGANIZATION MANAGEMENT account, not the honeynet account,
+# and keeps local state (it creates the account the other layers live in).
+#
+# Credentials: `aws login` stores a session the Terraform AWS provider cannot
+# read, so each recipe below mints temporary env credentials from that session
+# via `aws configure export-credentials`. Nothing is written to disk and no
+# static access keys are created. If a recipe reports "no valid credential
+# sources", the login session has expired -- run `aws login` and retry.
+#
+# Inputs come from terraform/org/terraform.tfvars, which is gitignored because
+# this repository is public. Copy terraform.tfvars.example and fill it in first.
+org-init:
+	$(TF) -chdir=$(ORG) init -input=false
+
+org-plan:
+	@eval "$$(aws configure export-credentials --format env)"; $(TF) -chdir=$(ORG) plan
+
+org-apply:
+	@eval "$$(aws configure export-credentials --format env)"; $(TF) -chdir=$(ORG) apply
 
 # --- platform ---------------------------------------------------------------
 platform-init:
