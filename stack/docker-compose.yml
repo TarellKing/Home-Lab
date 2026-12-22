@@ -1,0 +1,130 @@
+name: adir
+
+services:
+  es:
+    image: docker.elastic.co/elasticsearch/elasticsearch:${STACK_VERSION}
+    container_name: adir-es
+    environment:
+      - discovery.type=single-node
+      - ELASTIC_PASSWORD=${ELASTIC_PASSWORD}
+      - xpack.security.enabled=true
+      - xpack.security.http.ssl.enabled=false
+      - xpack.security.transport.ssl.enabled=false
+      - xpack.security.authc.api_key.enabled=true
+      - xpack.ml.enabled=false
+      - ES_JAVA_OPTS=-Xms${ES_MEM} -Xmx${ES_MEM}
+      - action.destructive_requires_name=false
+    ulimits:
+      memlock: { soft: -1, hard: -1 }
+    volumes:
+      - esdata:/usr/share/elasticsearch/data
+    ports:
+      - "9200:9200"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf -u elastic:${ELASTIC_PASSWORD} http://localhost:9200/_cluster/health | grep -qE '\"status\":\"(green|yellow)\"'"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 40s
+
+  es-setup:
+    image: docker.elastic.co/elasticsearch/elasticsearch:${STACK_VERSION}
+    container_name: adir-es-setup
+    depends_on:
+      es: { condition: service_healthy }
+    restart: "no"
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        set -eu
+        until curl -sf -u "elastic:${ELASTIC_PASSWORD}" \
+          -X POST "http://es:9200/_security/user/kibana_system/_password" \
+          -H 'Content-Type: application/json' \
+          -d "{\"password\":\"${KIBANA_PASSWORD}\"}"; do sleep 3; done
+        curl -sf -u "elastic:${ELASTIC_PASSWORD}" \
+          -X PUT "http://es:9200/_cluster/settings" \
+          -H 'Content-Type: application/json' \
+          -d '{"persistent":{"cluster.routing.allocation.disk.watermark.low":"92%","cluster.routing.allocation.disk.watermark.high":"95%","cluster.routing.allocation.disk.watermark.flood_stage":"97%"}}'
+        echo "es-setup done"
+
+  kibana:
+    image: docker.elastic.co/kibana/kibana:${STACK_VERSION}
+    container_name: adir-kibana
+    depends_on:
+      es-setup: { condition: service_completed_successfully }
+    environment:
+      - SERVER_NAME=adir-kibana
+      - SERVER_HOST=0.0.0.0
+      - SERVER_PUBLICBASEURL=${KIBANA_PUBLIC_BASE_URL:?set it in .env — see .env.example; a wrong value makes the login page hang half-rendered}
+      - ELASTICSEARCH_HOSTS=http://es:9200
+      - ELASTICSEARCH_USERNAME=kibana_system
+      - ELASTICSEARCH_PASSWORD=${KIBANA_PASSWORD}
+      - XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY=${KIBANA_ENCRYPTION_KEY}
+      - XPACK_FLEET_ENABLED=true
+      - TELEMETRY_OPTIN=false
+    ports:
+      - "5601:5601"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:5601/api/status | grep -q '\"level\":\"available\"'"]
+      interval: 15s
+      timeout: 5s
+      retries: 40
+      start_period: 60s
+
+  # ---------------------------------------------------------------------------
+  # Fleet Server. Runs an Elastic Agent in fleet-server mode so other agents
+  # have somewhere to enrol. HTTP only -- this stack has TLS off end to end.
+  # The service token comes from .env (created against the elastic/fleet-server
+  # service account; regenerate with the setup script if you ever wipe esdata).
+  # ---------------------------------------------------------------------------
+  fleet-server:
+    image: docker.elastic.co/beats/elastic-agent:${STACK_VERSION}
+    container_name: adir-fleet-server
+    depends_on:
+      kibana: { condition: service_healthy }
+    restart: unless-stopped
+    environment:
+      - FLEET_SERVER_ENABLE=true
+      - FLEET_SERVER_ELASTICSEARCH_HOST=http://es:9200
+      - FLEET_SERVER_SERVICE_TOKEN=${FLEET_SERVER_SERVICE_TOKEN}
+      - FLEET_SERVER_POLICY_ID=fleet-server-policy
+      - FLEET_SERVER_INSECURE_HTTP=true
+      - FLEET_SERVER_HOST=0.0.0.0
+      - FLEET_SERVER_PORT=8220
+      - FLEET_URL=http://fleet-server:8220
+      - FLEET_INSECURE=true
+    ports:
+      - "8220:8220"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8220/api/status | grep -q HEALTHY"]
+      interval: 15s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+
+  # ---------------------------------------------------------------------------
+  # The ingest agent. Enrols into the `adir-aws` policy, which carries the AWS
+  # integration's aws-cloudwatch input pointed at /honeynet/dev/* log groups.
+  #
+  # Credentials: ~/.aws is bind-mounted read-only. The package policy reads
+  # /usr/share/elastic-agent/.aws/credentials with profile `default`. Until that
+  # file exists the input will report an auth error -- run `aws configure` on the
+  # WSL host and the agent picks it up on its next scan with no Kibana change.
+  # ---------------------------------------------------------------------------
+  elastic-agent:
+    image: docker.elastic.co/beats/elastic-agent:${STACK_VERSION}
+    container_name: adir-agent
+    depends_on:
+      fleet-server: { condition: service_healthy }
+    restart: unless-stopped
+    environment:
+      - FLEET_ENROLL=true
+      - FLEET_URL=http://fleet-server:8220
+      - FLEET_ENROLLMENT_TOKEN=${FLEET_ENROLLMENT_TOKEN}
+      - FLEET_INSECURE=true
+    volumes:
+      - /home/kingt/.aws:/usr/share/elastic-agent/.aws:ro
+
+
+volumes:
+  esdata:
