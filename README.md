@@ -43,47 +43,95 @@ terraform/
 
 ---
 
-## First run
+## Spinning the lab up and down
 
-Prereqs: Terraform ≥ 1.6, AWS CLI configured against a throwaway account, `make`.
+Every Terraform command needs the S3 backend location first. **Run this once
+per shell** — nothing below works without it:
 
 ```bash
-# find your own IP first if you plan to use any "admin"-exposed service
-curl -s https://checkip.amazonaws.com
+cd ~/Desktop/Github/Home-Lab
 
-# one-time init
-make platform-init
-make honeynet-init
+export AWS_REGION=us-east-1
+export TF_STATE_BUCKET=$(terraform -chdir=terraform/bootstrap output -raw state_bucket)
+export TF_LOCK_TABLE=$(terraform -chdir=terraform/bootstrap output -raw lock_table)
 
-# bring the whole lab online
-make up
-
-# see what got deployed and what's exposed
-make status
+# only needed if you call `terraform` directly instead of `make` --
+# the Makefile sets this one for you.
+export TF_VAR_platform_state_bucket=$TF_STATE_BUCKET
 ```
 
-`make up` applies `platform` then `honeynet`. The EC2 box installs Docker,
-pulls the catalog's images, injects the vuln configs, starts everything, and
-wires the CloudWatch agent — all from rendered user-data, no manual steps.
+(If `terraform/bootstrap` has never been applied, do that first — see
+[Deploying with GitHub Actions](#deploying-with-github-actions).)
 
-Get a shell **without** opening SSH to yourself (port 22 is bait, not your door):
+### Spin up
+
+```bash
+make platform-init honeynet-init   # one-time per clone (or after changing modules)
+make up                            # platform-apply then honeynet-apply
+make status                        # public IPs, instance IDs, open ports
+```
+
+Each apply asks you to type `yes`. To skip the prompts:
+
+```bash
+terraform -chdir=terraform/layers/platform apply -auto-approve
+terraform -chdir=terraform/layers/honeynet apply -auto-approve
+```
+
+Give the box ~2 minutes after apply returns — user-data still has to install
+Docker, pull the images, and start the containers. Confirm it's live:
+
+```bash
+curl -I http://<public_ip>/          # apache-legacy
+nc -vz <public_ip> 22                # ssh-weak-creds banner
+```
+
+### Spin down
+
+```bash
+make down          # destroys EC2 + security group. Log groups and history SURVIVE.
+```
+
+This is the one you want nightly — it kills everything that costs money per
+hour and leaves the logging pipeline intact, so the next `make up` reuses the
+same log group names and your saved Insights queries keep working.
+
+```bash
+make destroy-all   # ALSO deletes the log groups. Clean slate, logs gone forever.
+```
+
+### Command reference
+
+| Command | What it does |
+|---|---|
+| `make help` | Prints this cheat sheet from the Makefile |
+| `make platform-init` / `make honeynet-init` | One-time backend init per layer |
+| `make up` | Apply platform, then honeynet — **lab online** |
+| `make down` | Destroy honeynet layer only — **lab offline, logs kept** |
+| `make status` | Terraform outputs: instance IDs, public IPs, open ports |
+| `make platform-plan` / `make honeynet-plan` | Dry run, no changes |
+| `make platform-apply` / `make honeynet-apply` | Apply one layer on its own |
+| `make destroy-all` | Destroy honeynet **and** platform — logs deleted too |
+| `make fmt` / `make validate` | Format and validate the Terraform |
+
+Prereqs for all of the above: Terraform ≥ 1.6, AWS CLI configured against a
+throwaway account, `make`.
+
+### Getting a shell on the box
+
+Port 22 is bait, not your door — don't SSH to it. Use Session Manager:
 
 ```bash
 aws ssm start-session --target <instance_id>
 ```
 
----
+Beyond that shell there is nothing to do by hand: the EC2 box installs Docker,
+pulls the catalog's pinned images, injects the vuln configs, starts everything,
+and wires the CloudWatch + Datadog agents from rendered user-data.
 
-## The everyday loop
-
-```bash
-make up      # lab online
-#   ...let it get attacked, query logs in CloudWatch Logs Insights...
-make down    # deletes the EC2 box + security group. KEEPS all log groups + history.
-make up      # rebuild — same log group names, your saved queries still work
-```
-
-`make destroy-all` removes the log groups too, for a clean slate.
+> If you enabled Datadog (`datadog_enabled = true`, the default), run
+> `./scripts/set-datadog-key.sh` once before your first `make up`. The key
+> lives in SSM and survives every teardown.
 
 ---
 
@@ -149,14 +197,9 @@ cd terraform/bootstrap && terraform init && terraform apply
 `gh workflow run deploy.yml -f action=apply`). `action` is `plan`, `apply`
 (platform then honeynet), or `destroy` (honeynet then platform).
 
-**Local runs** still work — export the bootstrap outputs first so Terraform can
-reach the backend, then use the Makefile:
-
-```bash
-export TF_STATE_BUCKET=... TF_LOCK_TABLE=...   # from `terraform -chdir=terraform/bootstrap output`
-make platform-init honeynet-init
-make up
-```
+**Local runs** still work — see
+[Spinning the lab up and down](#spinning-the-lab-up-and-down) for the exports
+and the Makefile targets.
 
 ---
 
