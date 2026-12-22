@@ -1,0 +1,92 @@
+id: 2e9b45d7-61c0-4a38-8d7e-5f1b2c9a4d63
+name: Apache traversal reaching an interpreter (CVE-2021-41773 RCE)
+type: query
+language: kuery
+severity: critical
+risk_score: 90
+interval: 5m
+lookback: 1m
+enabled: true
+
+tags:
+  - honeynet
+  - apache-legacy
+  - CVE-2021-41773
+  - execution
+
+source:
+  service: apache-legacy
+  stream: access
+
+description: >-
+  The escalation of CVE-2021-41773 from file disclosure to remote code
+  execution. Traversal alone reads files; traversal that resolves to a shell
+  under a CGI-enabled alias executes them. The honeynet's httpd.conf enables
+  mod_cgi precisely so this second step is reachable, which makes a hit here a
+  genuine unauthenticated RCE attempt against the edge host rather than a scan.
+
+query: >-
+  (honeynet.traversal: true or url.original: (*%2e* or *%252e*))
+  and (
+    url.original: (*/bin/sh* or */bin/bash* or *%2fbin%2fsh* or *%2Fbin%2Fsh*)
+    or honeynet.url_decoded: (*/bin/sh* or */bin/bash*)
+    or (http.request.method: POST and url.original: */cgi-bin/*)
+  )
+
+threat:
+  - framework: MITRE ATT&CK
+    tactic:
+      id: TA0002
+      name: Execution
+      reference: https://attack.mitre.org/tactics/TA0002/
+    technique:
+      - id: T1059
+        name: Command and Scripting Interpreter
+        reference: https://attack.mitre.org/techniques/T1059/
+        subtechnique:
+          - id: T1059.004
+            name: Unix Shell
+            reference: https://attack.mitre.org/techniques/T1059/004/
+  - framework: MITRE ATT&CK
+    tactic:
+      id: TA0001
+      name: Initial Access
+      reference: https://attack.mitre.org/tactics/TA0001/
+    technique:
+      - id: T1190
+        name: Exploit Public-Facing Application
+        reference: https://attack.mitre.org/techniques/T1190/
+
+false_positives:
+  - >-
+    None expected. A POST to a traversed /cgi-bin/ path has no legitimate
+    purpose against this host.
+
+references:
+  - https://nvd.nist.gov/vuln/detail/CVE-2021-41773
+  - https://attack.mitre.org/techniques/T1059/004/
+
+investigation: >-
+  ## Triage
+
+  Treat a 200 response here as a confirmed shell on the apache-legacy
+  container until proven otherwise.
+
+  1. `http.response.status_code` 200 with a small `http.response.body.bytes`
+     is the signature of a command that ran and returned little output.
+  2. The POST body is **not** in the access log. Pull the corresponding
+     `/honeynet/*/service/apache-legacy/error` entries for the same
+     `source.ip` and timestamp -- `End of script output before headers`
+     confirms the interpreter was invoked.
+  3. The shell lands inside the container, not on the host. Check
+     `/honeynet/*/host/edge-01/docker` and `.../audit` for escape attempts.
+  4. Containment: `make down` destroys the EC2 instance and security group
+     while leaving every log group intact, so you lose the foothold and keep
+     the evidence.
+
+detonate:
+  tool: none
+  note: >-
+    The vulnerable service generates this authentically. To force it, send
+    POST /cgi-bin/.%2e/.%2e/.%2e/.%2e/bin/sh with a body of
+    `echo; id` from an allowed source.

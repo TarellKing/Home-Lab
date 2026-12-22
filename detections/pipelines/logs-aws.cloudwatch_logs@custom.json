@@ -1,0 +1,225 @@
+{
+  "description": "Home-Lab honeynet: parse raw CloudWatch log lines into ECS fields so detection rules can match structured fields instead of substrings of `message`. Elastic calls this pipeline automatically at the end of the aws.cloudwatch_logs default pipeline (the @custom hook), so it survives integration upgrades. Routing is by log group suffix, which keeps it independent of the environment slug.",
+  "processors": [
+    {
+      "set": {
+        "field": "event.module",
+        "value": "honeynet",
+        "ignore_failure": true
+      }
+    },
+    {
+      "script": {
+        "description": "Derive honeynet.service / honeynet.stream / honeynet.kind from the log group path",
+        "lang": "painless",
+        "ignore_failure": true,
+        "source": "def lg = ctx.aws?.cloudwatch?.log_group; if (lg == null) { return; } def parts = lg.splitOnToken('/'); if (parts.length < 5) { return; } if (ctx.honeynet == null) { ctx.honeynet = new HashMap(); } ctx.honeynet.environment = parts[2]; ctx.honeynet.kind = parts[3]; ctx.honeynet.service = parts[4]; if (parts.length > 5) { ctx.honeynet.stream = parts[5]; }"
+      }
+    },
+
+    {
+      "grok": {
+        "description": "Apache access log (common log format)",
+        "if": "ctx.aws?.cloudwatch?.log_group != null && ctx.aws.cloudwatch.log_group.contains('/service/apache-legacy/access')",
+        "field": "message",
+        "patterns": [
+          "%{IPORHOST:source.ip} %{USER:apache.access.identity} %{USER:user.name} \\[%{HTTPDATE:apache.access.time}\\] \"%{WORD:http.request.method} %{NOTSPACE:url.original} HTTP/%{NUMBER:http.version}\" %{NUMBER:http.response.status_code:long} (?:%{NUMBER:http.response.body.bytes:long}|-)",
+          "%{IPORHOST:source.ip} %{USER:apache.access.identity} %{USER:user.name} \\[%{HTTPDATE:apache.access.time}\\] \"%{DATA:apache.access.raw_request}\" %{NUMBER:http.response.status_code:long} (?:%{NUMBER:http.response.body.bytes:long}|-)"
+        ],
+        "ignore_missing": true,
+        "on_failure": [
+          {
+            "append": {
+              "field": "tags",
+              "value": "_honeynet_grok_failed_apache_access"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "uri_parts": {
+        "if": "ctx.url?.original != null",
+        "field": "url.original",
+        "keep_original": true,
+        "ignore_failure": true
+      }
+    },
+    {
+      "script": {
+        "description": "Decode percent-encoding so traversal rules can match a single normalized form. Keeps the raw value intact in url.original.",
+        "if": "ctx.url?.original != null",
+        "lang": "painless",
+        "ignore_failure": true,
+        "source": "String raw = ctx.url.original; String lower = raw.toLowerCase(); String decoded = lower; for (int i = 0; i < 2; i++) { decoded = decoded.replace('%252e', '.').replace('%2e', '.').replace('%252f', '/').replace('%2f', '/').replace('%255c', '/').replace('%5c', '/'); } if (ctx.honeynet == null) { ctx.honeynet = new HashMap(); } ctx.honeynet.url_decoded = decoded; if (decoded.contains('../') || decoded.contains('..;') || decoded.contains('..%00')) { ctx.honeynet.traversal = true; }"
+      }
+    },
+
+    {
+      "grok": {
+        "description": "Apache error log",
+        "if": "ctx.aws?.cloudwatch?.log_group != null && ctx.aws.cloudwatch.log_group.contains('/service/apache-legacy/error')",
+        "field": "message",
+        "patterns": [
+          "\\[%{HTTPDERROR_DATE:apache.error.time}\\] \\[%{DATA:apache.error.module}:%{LOGLEVEL:log.level}\\] \\[pid %{NUMBER:process.pid:long}(?::tid %{NUMBER})?\\](?: \\[client %{IPORHOST:source.ip}(?::%{NUMBER:source.port:long})?\\])? %{GREEDYDATA:message}"
+        ],
+        "pattern_definitions": {
+          "HTTPDERROR_DATE": "%{DAY} %{MONTH} %{MONTHDAY} %{TIME} %{YEAR}"
+        },
+        "ignore_missing": true,
+        "on_failure": [
+          {
+            "append": {
+              "field": "tags",
+              "value": "_honeynet_grok_failed_apache_error"
+            }
+          }
+        ]
+      }
+    },
+
+    {
+      "grok": {
+        "description": "MySQL general query log -- every statement verbatim",
+        "if": "ctx.aws?.cloudwatch?.log_group != null && ctx.aws.cloudwatch.log_group.contains('/service/mysql-default-creds/general')",
+        "field": "message",
+        "patterns": [
+          "%{TIMESTAMP_ISO8601:mysql.general.time}\\s+%{NUMBER:mysql.general.thread_id:long}\\s+%{WORD:mysql.general.command}\\s*%{GREEDYDATA:mysql.general.argument}",
+          "%{NUMBER:mysql.general.thread_id:long}\\s+%{WORD:mysql.general.command}\\s*%{GREEDYDATA:mysql.general.argument}"
+        ],
+        "ignore_missing": true,
+        "on_failure": [
+          {
+            "append": {
+              "field": "tags",
+              "value": "_honeynet_grok_failed_mysql_general"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "lowercase": {
+        "field": "mysql.general.argument",
+        "target_field": "mysql.general.argument_lower",
+        "ignore_missing": true,
+        "ignore_failure": true
+      }
+    },
+
+    {
+      "grok": {
+        "description": "Redis server log",
+        "if": "ctx.aws?.cloudwatch?.log_group != null && ctx.aws.cloudwatch.log_group.contains('/service/redis-no-auth/server')",
+        "field": "message",
+        "patterns": [
+          "%{NUMBER:process.pid:long}:%{WORD:redis.role} %{REDISTIME:redis.time} %{DATA:redis.level} %{GREEDYDATA:message}"
+        ],
+        "pattern_definitions": {
+          "REDISTIME": "%{MONTHDAY} %{MONTH} %{YEAR} %{TIME}\\.%{NUMBER}"
+        },
+        "ignore_missing": true,
+        "on_failure": [
+          {
+            "append": {
+              "field": "tags",
+              "value": "_honeynet_grok_failed_redis"
+            }
+          }
+        ]
+      }
+    },
+
+    {
+      "grok": {
+        "description": "Host sshd auth events from /var/log/secure",
+        "if": "ctx.aws?.cloudwatch?.log_group != null && ctx.aws.cloudwatch.log_group.contains('/host/') && ctx.aws.cloudwatch.log_group.endsWith('/secure')",
+        "field": "message",
+        "patterns": [
+          "%{SYSLOGTIMESTAMP:system.auth.time} %{HOSTNAME:host.name} sshd\\[%{NUMBER:process.pid:long}\\]: %{DATA:event.action} password for (?:invalid user )?%{USER:user.name} from %{IPORHOST:source.ip} port %{NUMBER:source.port:long}",
+          "%{SYSLOGTIMESTAMP:system.auth.time} %{HOSTNAME:host.name} sshd\\[%{NUMBER:process.pid:long}\\]: %{GREEDYDATA:message}"
+        ],
+        "ignore_missing": true,
+        "on_failure": [
+          {
+            "append": {
+              "field": "tags",
+              "value": "_honeynet_grok_failed_secure"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "set": {
+        "description": "Normalize sshd outcome so threshold rules can count failures",
+        "if": "ctx.event?.action != null && ctx.event.action.toLowerCase().contains('failed')",
+        "field": "event.outcome",
+        "value": "failure",
+        "ignore_failure": true
+      }
+    },
+    {
+      "set": {
+        "if": "ctx.event?.action != null && ctx.event.action.toLowerCase().contains('accepted')",
+        "field": "event.outcome",
+        "value": "success",
+        "ignore_failure": true
+      }
+    },
+
+    {
+      "geoip": {
+        "description": "Best-effort geo enrichment; the DB may be absent on an air-gapped stack",
+        "if": "ctx.source?.ip != null",
+        "field": "source.ip",
+        "target_field": "source.geo",
+        "ignore_missing": true,
+        "on_failure": [
+          {
+            "append": {
+              "field": "tags",
+              "value": "_honeynet_geoip_unavailable"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "convert": {
+        "field": "source.ip",
+        "type": "ip",
+        "ignore_missing": true,
+        "on_failure": [
+          {
+            "remove": {
+              "field": "source.ip",
+              "ignore_missing": true
+            }
+          },
+          {
+            "append": {
+              "field": "tags",
+              "value": "_honeynet_bad_source_ip"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "on_failure": [
+    {
+      "append": {
+        "field": "tags",
+        "value": "_honeynet_custom_pipeline_error"
+      }
+    },
+    {
+      "set": {
+        "field": "error.message",
+        "value": "{{ _ingest.on_failure_message }}",
+        "ignore_failure": true
+      }
+    }
+  ]
+}

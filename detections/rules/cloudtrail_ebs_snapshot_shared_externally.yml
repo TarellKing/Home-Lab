@@ -1,0 +1,77 @@
+id: c6f28b41-0e53-4a97-b2d8-13f7a9c05e24
+name: EBS snapshot attribute modified for external sharing
+type: query
+language: kuery
+severity: high
+risk_score: 78
+interval: 5m
+lookback: 2m
+enabled: true
+
+tags:
+  - aws
+  - cloudtrail
+  - exfiltration
+  - T1537
+  - stratus-red-team
+
+source:
+  cloudtrail: true
+
+description: >-
+  Sharing a snapshot with another account moves the data out without any
+  bytes crossing the network from your side, which is why it rarely trips
+  egress monitoring. In this account no snapshot has any reason to be shared
+  with anyone, so the API call alone is the detection.
+
+query: >-
+  event.provider: "ec2.amazonaws.com"
+  and event.action: ("ModifySnapshotAttribute" or "ModifyImageAttribute"
+                     or "SharedSnapshotVolumeCreated")
+  and event.outcome: "success"
+
+threat:
+  - framework: MITRE ATT&CK
+    tactic:
+      id: TA0010
+      name: Exfiltration
+      reference: https://attack.mitre.org/tactics/TA0010/
+    technique:
+      - id: T1537
+        name: Transfer Data to Cloud Account
+        reference: https://attack.mitre.org/techniques/T1537/
+
+false_positives:
+  - >-
+    Cross-account AMI distribution is a legitimate pattern in organisations
+    that build golden images centrally. Not applicable here -- this account
+    builds nothing it shares.
+
+references:
+  - https://attack.mitre.org/techniques/T1537/
+  - https://stratus-red-team.cloud/attack-techniques/AWS/aws.exfiltration.ec2-share-ebs-snapshot/
+
+investigation: >-
+  ## Triage
+
+  1. The destination account is in the request parameters --
+     `aws.cloudtrail.request_parameters`. Anything other than your own account
+     ID is exfiltration. `all` means it was made public, which is worse.
+  2. Identify the source volume and what was on it. A snapshot of the
+     honeynet's root volume is low value; a snapshot of anything holding real
+     state is not.
+  3. Revoke immediately:
+     `aws ec2 modify-snapshot-attribute --snapshot-id <id>
+      --attribute createVolumePermission --operation-type remove
+      --user-ids <account>`. Note that revoking does not undo a copy already
+     taken by the recipient.
+  4. Check `cloudtrail_iam_admin_user_created` and
+     `cloudtrail_logging_disabled` for the same principal -- snapshot sharing
+     is usually late in a chain, not the opening move.
+
+detonate:
+  tool: stratus-red-team
+  technique: aws.exfiltration.ec2-share-ebs-snapshot
+  note: >-
+    Stratus creates a throwaway volume and snapshot during warm-up, shares it
+    with a fixed benign account ID, and removes both on cleanup.

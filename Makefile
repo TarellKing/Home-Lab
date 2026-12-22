@@ -33,10 +33,18 @@ BACKEND = -backend-config="bucket=$(TF_STATE_BUCKET)" \
 export TF_VAR_platform_state_bucket = $(TF_STATE_BUCKET)
 export TF_VAR_aws_region            = $(AWS_REGION)
 
+# Detection-as-code. The rules read the same catalog the Terraform does, so a
+# rule can never name a log group that does not exist. Credentials for the
+# Elastic stack come from the environment -- see detections/README.md.
+DAC := python3 detections/dac.py
+
 .PHONY: help fmt validate \
         platform-init platform-plan platform-apply platform-destroy \
         honeynet-init honeynet-plan honeynet-apply honeynet-destroy \
-        up down status destroy-all
+        up down status destroy-all \
+        detections-validate detections-groups detections-pipeline \
+        detections-deploy detections-status detections-preview \
+        detonate-list
 
 help:
 	@echo "Setup (run once):    make platform-init honeynet-init"
@@ -44,6 +52,15 @@ help:
 	@echo "Tear lab down:       make down        (keeps logs)"
 	@echo "Status/outputs:      make status"
 	@echo "Nuke everything:     make destroy-all (deletes logs too)"
+	@echo ""
+	@echo "Detections:"
+	@echo "  make detections-validate   lint rules (no network)"
+	@echo "  make detections-groups     show derived log groups"
+	@echo "  make detections-pipeline   install the ingest pipeline"
+	@echo "  make detections-deploy     upsert rules into Kibana"
+	@echo "  make detections-status     git vs deployed"
+	@echo "  make detections-preview    dry-run rules against real data"
+	@echo "  make detonate-list         approved emulation techniques"
 
 fmt:
 	$(TF) -chdir=$(PLATFORM) fmt -recursive
@@ -91,3 +108,31 @@ status:
 
 # Full teardown, logs included. Order matters: honeynet depends on platform.
 destroy-all: honeynet-destroy platform-destroy
+
+# --- detections -------------------------------------------------------------
+# validate needs nothing but the repo. Everything below it needs a reachable
+# Kibana and ELASTIC_PASSWORD in the environment.
+detections-validate:
+	$(DAC) validate
+
+detections-groups:
+	$(DAC) groups
+
+detections-pipeline:
+	$(DAC) pipeline
+
+detections-deploy: detections-validate
+	$(DAC) deploy
+
+detections-status:
+	$(DAC) status
+
+detections-preview:
+	$(DAC) preview
+
+detonate-list:
+	@echo "=== Atomic Red Team (runs on the honeynet host) ==="
+	@./detections/detonate/atomic.sh --list
+	@echo ""
+	@echo "=== Stratus Red Team (runs against the AWS account) ==="
+	@./detections/detonate/stratus.sh --list

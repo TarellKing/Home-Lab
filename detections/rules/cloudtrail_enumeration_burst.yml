@@ -1,0 +1,108 @@
+id: 7a1d8f5e-b8df-49ab-b03a-4c2e91f70d18
+name: Burst of AWS enumeration API calls from one principal
+type: threshold
+language: kuery
+severity: medium
+risk_score: 47
+interval: 10m
+lookback: 5m
+enabled: true
+
+tags:
+  - aws
+  - cloudtrail
+  - discovery
+  - T1580
+  - stratus-red-team
+  - ported-from-sigma
+
+source:
+  cloudtrail: true
+
+description: >-
+  Reconnaissance is the first thing an actor does with a new set of AWS
+  credentials, and it looks different from automation: a human or a tool
+  orienting itself calls many *different* read APIs across several services in
+  a short window, where an application calls the same one or two repeatedly.
+  The threshold counts breadth rather than volume for that reason. Originally
+  written as a Sigma rule in the August structure and ported here so the repo
+  has one rule format rather than two.
+
+query: >-
+  event.outcome: "success"
+  and event.action: (
+    "ListBuckets" or "GetCallerIdentity" or "DescribeInstances"
+    or "ListRoles" or "ListUsers" or "ListAccessKeys"
+    or "ListAttachedUserPolicies" or "GetAccountAuthorizationDetails"
+    or "DescribeSecurityGroups" or "ListSecrets" or "DescribeDBInstances"
+    or "ListFunctions" or "DescribeSnapshots"
+  )
+
+threshold:
+  field:
+    - aws.cloudtrail.user_identity.arn
+  value: 8
+  cardinality:
+    - field: event.action
+      value: 4
+
+threat:
+  - framework: MITRE ATT&CK
+    tactic:
+      id: TA0007
+      name: Discovery
+      reference: https://attack.mitre.org/tactics/TA0007/
+    technique:
+      - id: T1580
+        name: Cloud Infrastructure Discovery
+        reference: https://attack.mitre.org/techniques/T1580/
+      - id: T1087
+        name: Account Discovery
+        reference: https://attack.mitre.org/techniques/T1087/
+        subtechnique:
+          - id: T1087.004
+            name: Cloud Account
+            reference: https://attack.mitre.org/techniques/T1087/004/
+
+false_positives:
+  - >-
+    Terraform plan and apply read widely across services and will match this.
+    The original Sigma rule called this out and it is still the main source of
+    noise -- correlate aws.cloudtrail.user_identity.arn against the CI role
+    from terraform/bootstrap before treating a signal as an intrusion.
+  - >-
+    Cloud security posture tools, cost explorers and inventory scanners do
+    exactly this by design. None are expected in this account.
+
+references:
+  - https://attack.mitre.org/techniques/T1580/
+  - https://stratus-red-team.cloud/attack-techniques/AWS/aws.discovery.ec2-enumerate-from-instance/
+
+investigation: >-
+  ## Triage
+
+  1. The identity type is the fastest discriminator.
+     `aws.cloudtrail.user_identity.type` of `AssumedRole` with a session name
+     you do not recognise is the strong case; your own CI role is the weak one.
+  2. **Check whether the principal is the honeynet instance profile.** If the
+     enumeration came from the EC2 role, an attacker reached the instance
+     metadata service through the Apache RCE and is now orienting inside your
+     account. That is a container-to-cloud pivot and the single most important
+     thing this lab can catch -- correlate with `apache_cgi_rce_attempt`
+     signals in the preceding minutes.
+  3. Read the aggregated `event.action` set. Identity-focused enumeration
+     (`ListUsers`, `ListRoles`, `GetAccountAuthorizationDetails`) means they
+     are looking for a privilege escalation path; data-focused
+     (`ListBuckets`, `DescribeSnapshots`) means they are looking for something
+     to take.
+  4. Expect the next step to be one of the other rules in this set -- IAM user
+     creation, snapshot sharing, or secret retrieval. A hit here is usually
+     early in a chain rather than the end of one.
+
+detonate:
+  tool: stratus-red-team
+  technique: aws.discovery.ec2-enumerate-from-instance
+  note: >-
+    Runs discovery commands using an EC2 instance role, which is the exact
+    scenario in step 2 of the triage guide. Stratus warms up its own instance
+    for this, so it does not need the honeynet deployed.

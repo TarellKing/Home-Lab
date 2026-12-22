@@ -1,0 +1,98 @@
+id: 91ad64c3-7f28-4e05-83b1-6d2c0ae9f417
+name: IAM user created, granted policy and issued keys in sequence
+type: eql
+language: eql
+severity: critical
+risk_score: 88
+interval: 10m
+lookback: 5m
+enabled: true
+
+tags:
+  - aws
+  - cloudtrail
+  - persistence
+  - T1136.003
+  - stratus-red-team
+
+source:
+  cloudtrail: true
+
+description: >-
+  Each of these three API calls is unremarkable alone; in sequence from one
+  principal inside fifteen minutes they are the standard recipe for a backdoor
+  identity. Matching the sequence rather than the individual calls is what
+  keeps this quiet in an account where Terraform creates IAM users as part of
+  normal operation -- automation creates a user and attaches a policy, but
+  rarely also mints long-lived access keys in the same window.
+
+query: >-
+  sequence by aws.cloudtrail.user_identity.arn with maxspan=15m
+    [any where __SCOPE__ and event.action == "CreateUser"]
+    [any where __SCOPE__ and event.action in ("AttachUserPolicy", "PutUserPolicy")]
+    [any where __SCOPE__ and event.action == "CreateAccessKey"]
+
+threat:
+  - framework: MITRE ATT&CK
+    tactic:
+      id: TA0003
+      name: Persistence
+      reference: https://attack.mitre.org/tactics/TA0003/
+    technique:
+      - id: T1136
+        name: Create Account
+        reference: https://attack.mitre.org/techniques/T1136/
+        subtechnique:
+          - id: T1136.003
+            name: Cloud Account
+            reference: https://attack.mitre.org/techniques/T1136/003/
+  - framework: MITRE ATT&CK
+    tactic:
+      id: TA0004
+      name: Privilege Escalation
+      reference: https://attack.mitre.org/tactics/TA0004/
+    technique:
+      - id: T1098
+        name: Account Manipulation
+        reference: https://attack.mitre.org/techniques/T1098/
+
+false_positives:
+  - >-
+    An operator bootstrapping a new service account by hand follows exactly
+    this sequence. Check whether the actor is a human identity during working
+    hours and whether a corresponding change exists in git -- this lab creates
+    IAM through Terraform, so a hand-made admin user is itself worth a
+    question even when it is yours.
+
+references:
+  - https://attack.mitre.org/techniques/T1136/003/
+  - https://stratus-red-team.cloud/attack-techniques/AWS/aws.persistence.iam-create-admin-user/
+
+investigation: >-
+  ## Triage
+
+  1. Read the new username from the first event in the sequence. Attackers
+     pick names that blend in with service accounts.
+  2. The attached policy matters more than the user. `AdministratorAccess`,
+     or an inline policy with `"Action": "*"`, is a full account takeover.
+  3. The access key is the persistence. Find its ID in the CreateAccessKey
+     event and deactivate it before anything else:
+     `aws iam update-access-key --access-key-id <id> --status Inactive`.
+  4. Attribute the parent identity -- `aws.cloudtrail.user_identity.arn` on
+     the sequence itself. If that is a role, find how the session started.
+  5. Check whether this actor also appears in
+     `cloudtrail_logging_disabled` signals.
+
+  ## Why a sequence
+
+  Single-event versions of this rule are noisy in any account with IaC. The
+  maxspan of 15m is deliberately generous; tighten it if Terraform runs start
+  matching.
+
+detonate:
+  tool: stratus-red-team
+  technique: aws.persistence.iam-create-admin-user
+  note: >-
+    aws.persistence.iam-backdoor-user detonates only the CreateAccessKey leg
+    and will NOT match this sequence -- use it to confirm the rule is
+    appropriately specific rather than firing on any one call.

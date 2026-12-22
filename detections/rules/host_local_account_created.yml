@@ -1,0 +1,81 @@
+id: d41b8e07-5c92-4f36-a7b0-29e8c14f6a35
+name: Local account created on the honeynet host
+type: query
+language: kuery
+severity: high
+risk_score: 70
+interval: 5m
+lookback: 2m
+enabled: true
+
+tags:
+  - honeynet
+  - edge-01
+  - persistence
+  - T1136.001
+  - atomic-red-team
+
+source:
+  host: edge-01
+  stream: secure
+
+description: >-
+  A new local account on a disposable honeynet instance is never legitimate.
+  The host is built from user-data on every apply and holds no accounts anyone
+  should be adding to, so useradd/groupadd activity means either an attacker
+  establishing persistence or an emulation run. Amazon Linux logs these to
+  /var/log/secure without any auditd configuration, which makes this one of
+  the few host-level detections that works on a stock image.
+
+query: >-
+  message: ("new user" or "new group" or "add-user-to-group"
+            or "useradd" or "groupadd")
+
+threat:
+  - framework: MITRE ATT&CK
+    tactic:
+      id: TA0003
+      name: Persistence
+      reference: https://attack.mitre.org/tactics/TA0003/
+    technique:
+      - id: T1136
+        name: Create Account
+        reference: https://attack.mitre.org/techniques/T1136/
+        subtechnique:
+          - id: T1136.001
+            name: Local Account
+            reference: https://attack.mitre.org/techniques/T1136/001/
+
+false_positives:
+  - >-
+    Package installation can create service accounts. On this host that only
+    happens during cloud-init on first boot -- correlate against
+    /honeynet/*/host/edge-01/cloud-init and discount signals inside the first
+    few minutes of an instance's life.
+  - >-
+    Your own Atomic Red Team T1136.001 runs.
+
+references:
+  - https://attack.mitre.org/techniques/T1136/001/
+  - https://github.com/redcanaryco/atomic-red-team/tree/master/atomics/T1136.001
+
+investigation: >-
+  ## Triage
+
+  1. Extract the account name from `message`. Attackers favour names that read
+     as infrastructure -- `svc`, `backup`, `monitor`, `ansible`.
+  2. Look for what follows: a `usermod -aG wheel` or sudoers write is
+     privilege escalation; an `.ssh/authorized_keys` write is remote
+     persistence (T1098.004).
+  3. Establish how they got there. Correlate backwards to
+     `apache_cgi_rce_attempt` signals and to sshd `Accepted password` events
+     in this same log group.
+  4. This instance is disposable by design -- `make down` then `make up`
+     returns a clean host and keeps all logs. Do that rather than cleaning the
+     account up by hand.
+
+detonate:
+  tool: atomic-red-team
+  technique: T1136.001
+  target: edge-01
+  note: Run via SSM on the honeynet host; see detections/detonate/.

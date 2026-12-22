@@ -1,0 +1,88 @@
+id: f3a27c90-8b41-4d65-92ae-0c7f5e18b2d4
+name: CloudTrail logging stopped or trail deleted
+type: query
+language: kuery
+severity: critical
+risk_score: 95
+interval: 5m
+lookback: 2m
+enabled: true
+
+tags:
+  - aws
+  - cloudtrail
+  - defense-evasion
+  - T1562.008
+  - stratus-red-team
+
+source:
+  cloudtrail: true
+
+description: >-
+  An actor disabling audit logging is nearly always clearing the way for
+  something else, and it is one of the few AWS API calls with no benign
+  explanation in a lab account. The call that turns logging off is itself
+  logged, so this is detectable -- but it is the last thing you will see from
+  that actor, which is why it carries the highest risk score in the set.
+
+query: >-
+  event.provider: "cloudtrail.amazonaws.com"
+  and event.action: ("StopLogging" or "DeleteTrail" or "UpdateTrail"
+                     or "PutEventSelectors")
+  and event.outcome: "success"
+
+threat:
+  - framework: MITRE ATT&CK
+    tactic:
+      id: TA0005
+      name: Defense Evasion
+      reference: https://attack.mitre.org/tactics/TA0005/
+    technique:
+      - id: T1562
+        name: Impair Defenses
+        reference: https://attack.mitre.org/techniques/T1562/
+        subtechnique:
+          - id: T1562.008
+            name: Disable or Modify Cloud Logs
+            reference: https://attack.mitre.org/techniques/T1562/008/
+
+false_positives:
+  - >-
+    `UpdateTrail` and `PutEventSelectors` are legitimately issued by Terraform
+    when the platform layer changes. Correlate
+    `aws.cloudtrail.user_identity.arn` against your CI role before escalating;
+    `StopLogging` and `DeleteTrail` have no such excuse.
+
+references:
+  - https://attack.mitre.org/techniques/T1562/008/
+  - https://stratus-red-team.cloud/attack-techniques/AWS/aws.defense-evasion.cloudtrail-stop/
+
+investigation: >-
+  ## Triage
+
+  1. `aws.cloudtrail.user_identity.arn` and `source.ip` identify the actor.
+     An `AssumedRole` identity whose session name you do not recognise is the
+     strongest signal.
+  2. Establish how that identity was obtained. Look back for `CreateAccessKey`
+     (see `cloudtrail_iam_admin_user_created`) or
+     `GetSessionToken` by the same principal.
+  3. Re-enable the trail immediately: `aws cloudtrail start-logging --name
+     <trail>`. Anything between the stop and the restart is unrecoverable.
+  4. Treat the blind window as compromised. Reconstruct it from whatever
+     survived -- CloudWatch log groups in the platform layer are independent
+     of CloudTrail and are unaffected.
+
+  ## Gap note
+
+  `PutEventSelectors` can silently narrow what a trail records without
+  stopping it, which is quieter than StopLogging and often missed. It is
+  included here deliberately, at the cost of the Terraform false positive
+  described above.
+
+detonate:
+  tool: stratus-red-team
+  technique: aws.defense-evasion.cloudtrail-stop
+  note: >-
+    Also try aws.defense-evasion.cloudtrail-delete and
+    aws.defense-evasion.cloudtrail-event-selectors. Stratus warms up a
+    dedicated trail and reverts it on cleanup.

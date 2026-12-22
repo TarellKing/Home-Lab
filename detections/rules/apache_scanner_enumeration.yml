@@ -1,0 +1,88 @@
+id: 3fb90d25-6c47-41ae-85f2-7b0d9e4c18a6
+name: Web content enumeration from a single source
+type: threshold
+language: kuery
+severity: low
+risk_score: 21
+interval: 10m
+lookback: 2m
+enabled: true
+
+tags:
+  - honeynet
+  - apache-legacy
+  - discovery
+  - T1595.003
+
+source:
+  service: apache-legacy
+  stream: access
+
+description: >-
+  A burst of 404s from one address against distinct paths is content
+  discovery -- someone walking a wordlist looking for config files, admin
+  panels and backups. On an internet-facing host this is constant background
+  noise, which is exactly why it is here at low severity: it establishes the
+  baseline that makes the higher-severity Apache rules meaningful, and the
+  paths requested tell you which toolkit is in use.
+
+query: >-
+  http.response.status_code >= 400 and http.response.status_code < 500
+
+threshold:
+  field:
+    - source.ip
+  value: 12
+  cardinality:
+    - field: url.original
+      value: 10
+
+threat:
+  - framework: MITRE ATT&CK
+    tactic:
+      id: TA0043
+      name: Reconnaissance
+      reference: https://attack.mitre.org/tactics/TA0043/
+    technique:
+      - id: T1595
+        name: Active Scanning
+        reference: https://attack.mitre.org/techniques/T1595/
+        subtechnique:
+          - id: T1595.003
+            name: Wordlist Scanning
+            reference: https://attack.mitre.org/techniques/T1595/003/
+
+false_positives:
+  - >-
+    This rule is expected to fire continuously against an exposed host. It is
+    not a false positive so much as a high-volume true positive; keep it at
+    low severity and do not page on it.
+  - >-
+    A broken client retrying one missing asset will not match -- the
+    cardinality requirement of 10 distinct paths excludes it.
+
+references:
+  - https://attack.mitre.org/techniques/T1595/003/
+
+investigation: >-
+  ## Triage
+
+  Do not triage individually. Use this rule as a feed:
+
+  1. The requested path set fingerprints the tool. `/.env` plus
+     `/vendor/phpunit/...` is a commodity PHP scanner; `/actuator/env` plus
+     `/solr/admin/...` is a Java-oriented one; `/.git/config` plus
+     `/.aws/credentials` suggests someone hunting secrets specifically.
+  2. The useful question is what the same `source.ip` did *next*. A scanner
+     that enumerates and leaves is noise. One that enumerates and then appears
+     in `apache_cve_2021_41773_traversal` has read the server version and is
+     acting on it -- that progression is worth attention.
+  3. Over time, aggregate `source.ip` here into an allow/deny baseline so the
+     higher-severity rules can suppress known scanners.
+
+detonate:
+  tool: none
+  note: >-
+    Authentic internet traffic generates this within minutes of exposure. No
+    emulation needed, and deliberately so -- this rule exists to measure real
+    background noise.

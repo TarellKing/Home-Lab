@@ -1,0 +1,86 @@
+id: 7c1f0a62-3b84-4d1e-9f52-0a6d9c3e8b11
+name: Apache path traversal via encoded dot-segments (CVE-2021-41773)
+type: query
+language: kuery
+severity: high
+risk_score: 73
+interval: 5m
+lookback: 1m
+enabled: true
+
+tags:
+  - honeynet
+  - apache-legacy
+  - CVE-2021-41773
+  - initial-access
+
+source:
+  service: apache-legacy
+  stream: access
+
+description: >-
+  Detects the request shape of CVE-2021-41773: percent-encoded dot segments
+  used to escape an aliased directory in Apache httpd 2.4.49. The honeynet
+  deliberately runs that exact version with a permissive httpd.conf, so a hit
+  means someone is exercising the real vulnerability rather than probing
+  blindly. Encoding is what makes this work -- httpd normalises the path before
+  the directory policy is applied, so `.%2e/` slips past a check that a literal
+  `../` would fail.
+
+query: >-
+  honeynet.traversal: true
+  or url.original: (*%2e* or *%2E* or *%252e* or *%252E*)
+
+threat:
+  - framework: MITRE ATT&CK
+    tactic:
+      id: TA0001
+      name: Initial Access
+      reference: https://attack.mitre.org/tactics/TA0001/
+    technique:
+      - id: T1190
+        name: Exploit Public-Facing Application
+        reference: https://attack.mitre.org/techniques/T1190/
+
+false_positives:
+  - >-
+    Legitimate clients essentially never percent-encode dots in a path. The
+    realistic source of noise is a security scanner you ran yourself -- check
+    source.ip against your own admin_cidr before escalating.
+  - >-
+    Some CDN and WAF health probes send deliberately malformed paths. None are
+    expected against this host, which takes no production traffic.
+
+references:
+  - https://nvd.nist.gov/vuln/detail/CVE-2021-41773
+  - https://httpd.apache.org/security/vulnerabilities_24.html
+  - https://attack.mitre.org/techniques/T1190/
+
+investigation: >-
+  ## Triage
+
+  1. Read `honeynet.url_decoded` -- the pipeline normalises the encoding, so
+     this shows the path the attacker was actually reaching for.
+  2. Check `http.response.status_code`. A 200 means the traversal **succeeded**
+     and a file was returned; 403 means the directory policy held for that
+     specific path. Both are worth keeping, only the first is a compromise.
+  3. Pivot on `source.ip` across
+     `/honeynet/*/service/apache-legacy/access` for the full request sequence.
+     Real exploitation is almost always traversal first, then a POST to
+     `/cgi-bin/` -- if you see the second, treat it as RCE and look at
+     `apache_cgi_rce_attempt` signals for the same source.
+  4. Cross-check the host's own telemetry (`/honeynet/*/host/edge-01/audit`)
+     for process execution around the same timestamp.
+
+  ## Expected detonation
+
+  This fires on genuine internet scanning within hours of the honeynet going
+  live -- CVE-2021-41773 is heavily scanned. No emulation tool is needed; the
+  vulnerable service is the generator.
+
+detonate:
+  tool: none
+  note: >-
+    Authentic internet traffic. The honeynet ships the real vulnerable Apache
+    build, so commodity scanners generate this on their own. To force it,
+    request /cgi-bin/.%2e/.%2e/.%2e/.%2e/etc/passwd from an allowed source.
