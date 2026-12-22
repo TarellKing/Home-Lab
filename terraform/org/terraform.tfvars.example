@@ -1,0 +1,19 @@
+# Copy to terraform.tfvars (gitignored) and fill in. Nothing here may be
+# committed: this repository is public.
+
+# From: aws organizations describe-organization --query Organization.Id --output text
+organization_id = "o-xxxxxxxxxx"
+
+# Where budget and billing alarms are delivered.
+alert_email = "you@example.com"
+
+# Root email for the NEW honeynet account. Must never have been used for an AWS
+# account. Gmail sub-addressing is the usual approach:
+#   you+honeynet@gmail.com
+# Effectively permanent -- closing an account takes 90 days and the address
+# cannot be reused during that window.
+honeynet_account_email = "you+honeynet@example.com"
+
+# Optional overrides:
+# monthly_budget_usd       = 25
+# freeze_threshold_percent = 150

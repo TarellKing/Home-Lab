@@ -1,0 +1,23 @@
+# Paste under `services:` in catalog/services.yaml.
+  webapp-db:
+    enabled: true
+    description: "MySQL 5.7 with a weak root password, internet-exposed. Backend for sqli-webapp."
+    image: mysql:5.7.44
+    weakness:
+      class: weak-creds
+      notes: >-
+        root with a weak password (root123) reachable from the internet, and the
+        database the sqli-webapp queries. General query log on -> every statement
+        (including injection payloads) captured verbatim.
+    config_dir: webapp-db
+    config_mounts:
+      - { file: my.cnf,   target: /etc/mysql/conf.d/honeypot.cnf }
+      - { file: seed.sql, target: /docker-entrypoint-initdb.d/seed.sql }
+    ports:
+      - { container: 3306, host: 3306, protocol: tcp, exposure: public }
+    logs:
+      - { name: general, container_path: /var/log/mysql/general.log, format: mysql-general }
+      - { name: error,   container_path: /var/log/mysql/error.log,   format: mysql-error }
+    env:
+      MYSQL_ROOT_PASSWORD: "root123"
+      MYSQL_DATABASE: "appdb"
