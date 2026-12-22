@@ -50,10 +50,11 @@ def _auth():
     return (USER, PASSWORD)
 
 
-def _request(method: str, url: str, **kw):
+def _request(method: str, url: str, headers: dict | None = None, **kw):
     try:
         resp = requests.request(
-            method, url, auth=_auth(), headers=HEADERS, timeout=TIMEOUT, **kw
+            method, url, auth=_auth(), headers=headers or HEADERS,
+            timeout=TIMEOUT, **kw
         )
     except requests.RequestException as exc:
         raise KibanaError(f"{method} {url} failed: {exc}") from exc
@@ -134,6 +135,47 @@ def rule_status_summary() -> dict:
         "enabled": sum(1 for r in rules if r.get("enabled")),
         "by_id": {r.get("rule_id"): r for r in rules},
     }
+
+
+# -- fleet ----------------------------------------------------------------
+# Fleet is not versioned by `elastic-api-version`; sending the detection
+# engine's value makes some of its endpoints 400.
+FLEET_HEADERS = {"kbn-xsrf": "true", "Content-Type": "application/json"}
+
+
+def _fleet(method: str, path: str, body: dict | None = None, **kw):
+    resp = _request(
+        method,
+        f"{KIBANA_URL}/api/fleet/{path.lstrip('/')}",
+        headers=FLEET_HEADERS,
+        data=json.dumps(body) if body is not None else None,
+        **kw,
+    )
+    return _json_or_raise(resp, f"{method} fleet/{path}")
+
+
+def list_package_policies(per_page: int = 200) -> list[dict]:
+    return _fleet(
+        "GET", "package_policies", params={"perPage": per_page, "page": 1}
+    ).get("items", [])
+
+
+def get_agent_policy(policy_id: str) -> dict:
+    return _fleet("GET", f"agent_policies/{policy_id}").get("item", {})
+
+
+def create_package_policy(policy_id: str, payload: dict) -> dict:
+    """Create with a caller-chosen id, so git owns the identifier."""
+    return _fleet("POST", "package_policies", {"id": policy_id, **payload})
+
+
+def update_package_policy(policy_id: str, payload: dict) -> dict:
+    # PUT replaces the policy wholesale; `id` is in the path, not the body.
+    return _fleet("PUT", f"package_policies/{policy_id}", payload)
+
+
+def delete_package_policy(policy_id: str) -> dict:
+    return _fleet("POST", "package_policies/delete", {"packagePolicyIds": [policy_id]})
 
 
 # -- elasticsearch --------------------------------------------------------
