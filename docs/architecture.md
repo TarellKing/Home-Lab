@@ -64,9 +64,9 @@ Three, and they are genuinely different surfaces:
 
 Container **stdout does not reach CloudWatch** — it stays on Docker's
 json-file driver for an external forwarder. That is a deliberate choice in the
-catalog module, and it has a consequence worth repeating: `ssh-weak-creds` and
-`postgres-trust-auth` declare `logs: []`, so their output is invisible to any
-CloudWatch-based rule.
+catalog module, and it has a consequence worth repeating: `ssh-weak-creds`,
+`postgres-trust-auth` and `sqli-webapp` declare `logs: []`, so their output is
+invisible to any CloudWatch-based rule.
 
 ## Design Constraints
 

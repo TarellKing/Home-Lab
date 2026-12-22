@@ -7,8 +7,15 @@ no Terraform state anywhere.
 
 ## Phase 0 — Foundation
 
-- [x] Terraform project skeleton — two layers (`platform` persistent,
-      `honeynet` disposable) both driven by `catalog/*.yaml`
+- [x] Terraform project skeleton — three layers (`org` governance, `platform`
+      persistent, `honeynet` disposable); the latter two driven by
+      `catalog/*.yaml`
+- [x] Org guardrails — `terraform/org`: SCPs, a budget freeze, and a separate
+      non-prod account. This is what makes detonating real attack techniques
+      defensible: Stratus Red Team needs broad credentials, and broad
+      credentials belong in an account with a spend ceiling and a blast radius
+      that stops at its own boundary. See
+      [account-migration.md](account-migration.md).
 - [x] Remote state backend — S3 + DynamoDB lock, created by `terraform/bootstrap`
 - [x] GitHub Actions OIDC role for deploys
 - [x] Security groups — derived from catalog `ports` blocks
@@ -46,10 +53,17 @@ cheap). Worth doing deliberately rather than by accident.
 - [ ] Structured app logs
 - [ ] DNS names that look like a small company
 
-Nothing here has started. The services that exist (`apache-legacy`,
-`ssh-weak-creds`, `mysql-default-creds`, `redis-no-auth`,
-`postgres-trust-auth`) are deliberately vulnerable bait, not a company
-surface. The distinction is in [architecture.md](architecture.md).
+Barely started. Most services that exist (`apache-legacy`, `ssh-weak-creds`,
+`mysql-default-creds`, `redis-no-auth`, `postgres-trust-auth`) are
+deliberately vulnerable bait, not a company surface. The distinction is in
+[architecture.md](architecture.md).
+
+The exception is `sqli-webapp` + `webapp-db`, staged on `vuln-app-01`: a
+"customer login" page backed by a real database with seeded user rows. That is
+the first thing in the repo that looks like an application rather than a
+deliberately broken daemon, and it is the natural seed for the rest of this
+phase — give it a plausible hostname and a few more endpoints and most of the
+boxes above start to fall.
 
 ## Phase 2 — Honey Identity and Data
 

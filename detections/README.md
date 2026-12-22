@@ -80,6 +80,7 @@ web access log.
 ```
 warn   services with no CloudWatch log group (stdout only):
          - postgres-trust-auth
+         - sqli-webapp
          - ssh-weak-creds
 ```
 
@@ -88,6 +89,15 @@ Those services declare `logs: []` in the catalog. Per the deliberate design in
 json-file driver for an external forwarder and **never reaches CloudWatch**.
 So the SSH honeypot — the best brute-force telemetry in the lab — is invisible
 to any CloudWatch rule.
+
+`sqli-webapp` is the same story and the more annoying one, because the
+injection attempt itself is what you would most want to alert on. It is
+partly recoverable: the app relays its queries to `webapp-db`, whose MySQL
+general query log **is** shipped, so a `' UNION SELECT ...` payload lands
+verbatim in `/honeynet/<env>/service/webapp-db/general` even though the HTTP
+request that carried it does not. Detecting the injection at the database
+rather than at the web tier is the available move until the app gets a file
+log.
 
 `host_sshd_password_bruteforce` therefore watches `/var/log/secure`, which is
 the *host's* sshd, not the honeypot container. Closing the gap properly means
@@ -265,11 +275,19 @@ hours of exposure — the most honest test data available.
 
 ### Known gaps
 
-- **MySQL and Redis have no rules.** Both live on `data-01`, which is
-  `enabled: false`. Their log groups exist (the platform layer creates groups
-  for disabled hosts deliberately) but nothing writes to them. Worth adding
-  when that host is turned on — the lateral-movement story is the best one
-  this lab has.
+- **MySQL and Redis have no rules.** `mysql-default-creds` and `redis-no-auth`
+  live on `data-01`, which is `enabled: false`. Their log groups exist (the
+  platform layer creates groups for disabled hosts deliberately) but nothing
+  writes to them. Worth adding when that host is turned on — the
+  lateral-movement story is the best one this lab has.
+- **`webapp-db` is the best uncovered target in the catalog.** It ships a MySQL
+  general query log, it is `exposure: public` on 3306, and it is the backend of
+  a deliberately SQL-injectable web app. Every injected statement lands in that
+  log verbatim, and the ingest pipeline already groks `mysql-general`. Three
+  rules are sitting there unwritten: UNION-based injection against `users`,
+  `SELECT ... INTO OUTFILE` (write-to-disk, the RCE pivot), and root login from
+  a non-RFC1918 address. It arrived with `vuln-app-01`, which is staged
+  `enabled: false`, so nothing is missed until that host is deployed.
 - **auditd is not configured.** Several Atomic techniques (T1053.003 cron,
   T1098.004 authorized_keys, T1087.001 account discovery) produce nothing on a
   stock Amazon Linux image because there is no audit watch on the relevant
@@ -278,7 +296,7 @@ hours of exposure — the most honest test data available.
 - **`BatchGetSecretValue` evades the threshold** in
   `cloudtrail_secrets_mass_retrieval` — one API call can retrieve twenty
   secrets and produce one event. Documented in the rule itself.
-- **No ATT&CK coverage map.** Nine rules is not coverage; it is a start.
+- **No ATT&CK coverage map.** Ten rules is not coverage; it is a start.
 
 ## Why not Elastic's own detection-rules tooling
 
