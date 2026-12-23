@@ -1,0 +1,97 @@
+id: ee34875f-e241-43db-afd2-c798d9850a20
+name: PowerShell launched with an encoded command
+type: eql
+language: eql
+severity: medium
+risk_score: 47
+interval: 5m
+lookback: 2m
+enabled: true
+
+tags:
+  - endpoint
+  - corp
+  - execution
+  - defense-evasion
+  - T1059.001
+  - T1027
+  - atomic-red-team
+
+source:
+  endpoint: process
+
+description: >-
+  Base64 in a PowerShell command line is how most commodity tooling gets its
+  payload past anything that reads arguments -- loaders, droppers and nearly
+  every public C2 stager start this way. It is not inherently malicious:
+  installers and scheduled tasks use it to avoid quoting problems, so this is
+  a triage signal, not a verdict. The value is that it is cheap, it fires on
+  the first stage rather than the fifth, and on a corporate endpoint the
+  legitimate uses are a short and learnable list.
+
+  Matched on `process.args` rather than a substring of the command line: a
+  naive `*-enc*` also matches `-Encoding utf8`, which is a common and
+  entirely ordinary argument. Token matching avoids that whole class of
+  false positive.
+
+query: >-
+  process where __SCOPE__ and event.type == "start"
+    and process.name : ("powershell.exe", "pwsh.exe")
+    and process.args : ("-enc", "-enco", "-encod", "-encode",
+                        "-encoded", "-encodedc", "-encodedcommand", "-ec")
+
+threat:
+  - framework: MITRE ATT&CK
+    tactic:
+      id: TA0002
+      name: Execution
+      reference: https://attack.mitre.org/tactics/TA0002/
+    technique:
+      - id: T1059
+        name: Command and Scripting Interpreter
+        reference: https://attack.mitre.org/techniques/T1059/
+        subtechnique:
+          - id: T1059.001
+            name: PowerShell
+            reference: https://attack.mitre.org/techniques/T1059/001/
+
+false_positives:
+  - >-
+    Software installers and MDM/RMM agents encode commands to sidestep
+    quoting. These repeat on a schedule from the same parent -- baseline
+    `process.parent.executable` and exclude the ones you recognise rather
+    than widening the query.
+  - >-
+    Your own Atomic Red Team T1059.001 runs on edr-1.
+
+references:
+  - https://attack.mitre.org/techniques/T1059/001/
+  - https://github.com/redcanaryco/atomic-red-team/tree/master/atomics/T1059.001
+
+investigation: >-
+  ## Triage
+
+  1. Decode it. The argument after the flag is base64 UTF-16LE:
+     `[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($b))`.
+     Everything below depends on what it says.
+  2. Read the parent chain. `process.parent.name` is the real question --
+     an encoded command from `explorer.exe` is a user double-clicking
+     something; from `winword.exe`, `outlook.exe` or a browser it is
+     almost certainly delivery, and from `services.exe` it is persistence
+     that already survived a reboot.
+  3. Decide whether it reached the network. Pivot on
+     `process.entity_id` into `endpoint.events.network` -- a stager that
+     resolved and connected has a second stage you have not seen yet.
+  4. If it decodes to a download cradle, treat the host as compromised and
+     collect before cleaning: `endpoint.events.file` for what it wrote,
+     `endpoint.events.registry` for how it persists.
+
+detonate:
+  tool: atomic-red-team
+  technique: T1059.001
+  target: edr-1
+  note: >-
+    Safe to run by hand -- any benign encoded command proves the path, since
+    the rule matches the flag and not the payload. Defend runs in
+    DataCollection mode on corp-endpoints, so nothing is blocked and the
+    detonation reaches the sensor intact.

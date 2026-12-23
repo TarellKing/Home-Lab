@@ -68,6 +68,9 @@ def cmd_validate(args) -> int:
                 print(f"         - {p}")
         elif rule.source_kind() == "cloudtrail":
             print(f"{OK} {rule.path.name:<46} -> aws.cloudtrail (control plane)")
+        elif rule.source_kind() == "endpoint":
+            print(f"{OK} {rule.path.name:<46} -> "
+                  f"{rule.endpoint_dataset()} (Elastic Defend)")
         else:
             group = rule.resolve_log_group(catalog)
             print(f"{OK} {rule.path.name:<46} -> {group}")

@@ -28,7 +28,17 @@ RULES_DIR = Path(__file__).resolve().parents[1] / "rules"
 # Stratus Red Team detonates) arrives through CloudTrail.
 CLOUDWATCH_INDEX = ["logs-aws.cloudwatch_logs-*"]
 CLOUDTRAIL_INDEX = ["logs-aws.cloudtrail-*"]
+# Elastic Defend writes one data stream per event category. A rule names the
+# category it reads, because `logs-endpoint.events.*` unscoped would make a
+# process rule wake up for every DNS answer on every endpoint.
+ENDPOINT_INDEX = ["logs-endpoint.events.*"]
 DEFAULT_INDEX = CLOUDWATCH_INDEX
+
+# The categories Defend ships. `security` is Windows-only; the rest are
+# emitted on every platform the corp-endpoints policy covers.
+VALID_ENDPOINT_EVENTS = (
+    "process", "network", "file", "registry", "library", "api", "security",
+)
 
 VALID_SEVERITY = ("low", "medium", "high", "critical")
 VALID_TYPE = ("query", "threshold", "eql", "new_terms")
@@ -113,11 +123,19 @@ class Rule:
             )
         elif not isinstance(src, dict):
             problems.append("'source' must be a mapping")
-        elif not ({"service", "host", "cloudtrail"} & set(src)):
+        elif not ({"service", "host", "cloudtrail", "endpoint"} & set(src)):
             problems.append(
                 "source must contain one of: 'service' (+stream), "
-                "'host' (+stream), or 'cloudtrail: true'"
+                "'host' (+stream), 'cloudtrail: true', or "
+                "'endpoint: <event category>'"
             )
+        elif self.source_kind() == "endpoint":
+            ev = src["endpoint"]
+            if ev not in VALID_ENDPOINT_EVENTS:
+                problems.append(
+                    f"source.endpoint {ev!r} is not an Elastic Defend event "
+                    f"category; one of: {', '.join(VALID_ENDPOINT_EVENTS)}"
+                )
         elif self.source_kind() != "cloudtrail":
             if "stream" not in src:
                 problems.append("source needs a 'stream'")
@@ -147,12 +165,15 @@ class Rule:
         src = self.raw.get("source") or {}
         if src.get("cloudtrail"):
             return "cloudtrail"
+        if "endpoint" in src:
+            return "endpoint"
         if "service" in src:
             return "service"
         if "host" in src:
             return "host"
         raise CatalogError(
-            "source must contain 'service', 'host', or 'cloudtrail: true'"
+            "source must contain 'service', 'host', 'cloudtrail: true', "
+            "or 'endpoint: <event category>'"
         )
 
     def index_for(self) -> list[str]:
@@ -160,7 +181,13 @@ class Rule:
             return list(self.raw["index"])
         if self.source_kind() == "cloudtrail":
             return list(CLOUDTRAIL_INDEX)
+        if self.source_kind() == "endpoint":
+            return list(ENDPOINT_INDEX)
         return list(CLOUDWATCH_INDEX)
+
+    def endpoint_dataset(self) -> str:
+        """The Defend data stream this rule reads, e.g. endpoint.events.process."""
+        return f"endpoint.events.{self.raw['source']['endpoint']}"
 
     def resolve_log_group(self, catalog: Catalog) -> str:
         src = self.raw["source"]
@@ -169,14 +196,16 @@ class Rule:
         if "host" in src:
             return catalog.host_log_group(src["host"], src["stream"])
         raise CatalogError(
-            "cloudtrail rules have no log group; they read the "
-            "aws.cloudtrail data stream"
+            "cloudtrail and endpoint rules have no log group; they read the "
+            "aws.cloudtrail and endpoint.events.* data streams"
         )
 
     def scope_clause(self, catalog: Catalog) -> str:
         """The constraint that pins a rule to exactly one telemetry source."""
         if self.source_kind() == "cloudtrail":
             return 'event.dataset: "aws.cloudtrail"'
+        if self.source_kind() == "endpoint":
+            return f'event.dataset: "{self.endpoint_dataset()}"'
         return f'aws.cloudwatch.log_group: "{self.resolve_log_group(catalog)}"'
 
     def scoped_query(self, catalog: Catalog) -> str:
@@ -188,6 +217,11 @@ class Rule:
             # placeholder and we substitute the resolved value.
             if self.source_kind() == "cloudtrail":
                 return body.replace("__SCOPE__", 'event.dataset == "aws.cloudtrail"')
+            if self.source_kind() == "endpoint":
+                return body.replace(
+                    "__SCOPE__",
+                    f'event.dataset == "{self.endpoint_dataset()}"',
+                )
             return body.replace(
                 "__SCOPE__",
                 f'aws.cloudwatch.log_group == "{self.resolve_log_group(catalog)}"',
