@@ -13,6 +13,8 @@ tags:
   - apache-legacy
   - CVE-2021-41773
   - execution
+  - T1059.004
+  - T1190
 
 source:
   service: apache-legacy

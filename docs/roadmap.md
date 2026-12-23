@@ -2,8 +2,13 @@
 
 Recovered from the August structure (`9bf5788`) and brought up to date
 2026-12-21. Checkboxes reflect what is actually in the repo, which is not the
-same as what is deployed — **nothing has ever been applied to AWS**. There is
-no Terraform state anywhere.
+same as what is deployed.
+
+**Partially deployed as of 2026-12-22.** CloudTrail from the honeynet account
+is ingesting into the home stack (`/honeynet/dev/cloudtrail`, 28k+ events), and
+`edr-1` — the Windows host — is enrolled in Fleet with Elastic Defend shipping
+all seven event categories. No honeynet EC2 instances are running, so the five
+rules that depend on honeypot services and host logs are still starved.
 
 ## Phase 0 — Foundation
 

@@ -39,12 +39,21 @@ Containers (`docker compose ps` in `stack/` in the Home-Lab repo):
 Fleet:
 
 - policy `fleet-server-policy` → runs `adir-fleet-server`
-- policy `adir-aws` → runs `adir-agent`, carries package policy
-  `aws-honeynet-cloudwatch` (aws **2.45.2**)
-- input `aws-cloudwatch`, prefix `/honeynet/dev/`, region `us-east-1`,
-  `start_position: beginning` → index `logs-aws.cloudwatch_logs-default`
-- default Fleet output repointed to `http://es:9200` (was `localhost:9200`,
-  which containers can't reach)
+- policy `adir-aws` → runs `adir-agent`, carrying three package policies:
+  `aws-honeynet-cloudtrail` (exact group, dataset `aws.cloudtrail`),
+  `aws-honeynet-service-logs` and `aws-honeynet-host-logs` (prefixes,
+  dataset `aws.cloudwatch_logs`) — aws **2.45.2**
+- policy `corp-endpoints` → every corporate endpoint, carrying
+  `defend-corp-endpoints` (endpoint **8.17.1**, preset `DataCollection`,
+  all protections off). `edr-1` is the Windows host.
+- All four are defined in git under `detections/fleet/`; `dac fleet-status`
+  compares them against the live cluster.
+- Default Fleet output and Fleet server host point at
+  `http://<wsl-tailnet-ip>:9200` and `:8220`. They were previously the
+  docker-internal names `es:9200` and `fleet-server:8220`, which no host
+  outside the compose network can resolve — an external agent could not
+  enroll. On a Basic licence there is one output for **all** Fleet-managed
+  agents, so this is not settable per policy.
 
 ---
 
@@ -94,10 +103,14 @@ credentials are missing.
    `aws_region = "us-east-1"`). If your deployed slug differs, change
    `log_group_name_prefix` on the `aws-honeynet-cloudwatch` package policy.
 
-Note the honeynet emits **CloudWatch log groups**, not CloudTrail — the CI
-teardown destroys the EC2 instances nightly but log groups and their history
+The honeynet's service and host logs arrive as **CloudWatch log groups**. The
+CI teardown destroys the EC2 instances nightly but log groups and their history
 persist, so `start_position: beginning` will backfill whatever is there.
-CloudTrail is listed as deferred in the Home-Lab README.
+
+CloudTrail is **no longer deferred** — it has its own package policy writing the
+`aws.cloudtrail` dataset, which the four `cloudtrail_*` rules scope on. That
+distinction matters: an agent shipping the generic `aws.cloudwatch_logs`
+dataset from the same group looks perfectly healthy and fires nothing.
 
 ---
 

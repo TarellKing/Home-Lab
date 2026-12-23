@@ -13,6 +13,7 @@ tags:
   - cloudtrail
   - persistence
   - T1136.003
+  - T1098
   - stratus-red-team
 
 source:

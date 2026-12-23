@@ -13,6 +13,7 @@ tags:
   - cloudtrail
   - discovery
   - T1580
+  - T1087.004
   - stratus-red-team
   - ported-from-sigma
 

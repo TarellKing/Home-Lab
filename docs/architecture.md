@@ -54,13 +54,19 @@ platform layer creates groups for disabled hosts as well.
 
 ## Telemetry paths
 
-Three, and they are genuinely different surfaces:
+Four, and they are genuinely different surfaces:
 
 | Path | Carries | Reaches |
 |---|---|---|
 | Service file logs | what attackers do to the apps | CloudWatch |
 | Host OS logs | what happens on the instance | CloudWatch |
 | CloudTrail | what is done to the **account** | CloudWatch + S3 |
+| Elastic Defend | what runs on an **endpoint** | Elasticsearch (direct) |
+
+The fourth is the only one that pushes. Defend ships straight to
+Elasticsearch — it has no S3 or file output — so any host running it needs a
+network route to the stack. That is why endpoints live on the home network and
+cloud hosts are observed through their control plane instead.
 
 Container **stdout does not reach CloudWatch** — it stays on Docker's
 json-file driver for an external forwarder. That is a deliberate choice in the

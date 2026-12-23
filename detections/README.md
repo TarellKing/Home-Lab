@@ -77,13 +77,19 @@ nothing and editing a rule in Kibana then redeploying restores git as truth.
 
 ## Where the telemetry comes from
 
-Two independent paths, and rules declare which one they read:
+Three independent paths, and rules declare which one they read:
 
 | `source:` | Index | Fleet input | Carries |
 |---|---|---|---|
 | `service:` + `stream:` | `logs-aws.cloudwatch_logs-*` | `fleet/service-logs.yml` | What attackers do to the honeypot services |
 | `host:` + `stream:` | `logs-aws.cloudwatch_logs-*` | `fleet/host-logs.yml` | What happens on the instance OS |
 | `cloudtrail: true` | `logs-aws.cloudtrail-*` | `fleet/cloudtrail.yml` | What is done to the AWS account |
+| `endpoint: <category>` | `logs-endpoint.events.*` | `fleet/corp-endpoints.yml` | What runs on a corporate endpoint |
+
+`endpoint:` names one Defend event category — `process`, `network`, `file`,
+`registry`, `library`, `api` or `security` — and the rule is scoped to that one
+data stream. Unscoped, a process rule would wake for every DNS answer on every
+endpoint.
 
 That third row is a different attack surface, not a nicety. An actor who
 steals the instance role and starts calling IAM leaves no trace at all in a
@@ -340,6 +346,8 @@ specific.
 | `cloudtrail_iam_admin_user_created` | CloudTrail | Stratus iam-create-admin-user |
 | `cloudtrail_ebs_snapshot_shared_externally` | CloudTrail | Stratus ec2-share-ebs-snapshot |
 | `cloudtrail_secrets_mass_retrieval` | CloudTrail | Stratus secretsmanager-retrieve-secrets |
+| `cloudtrail_enumeration_burst` | CloudTrail | Stratus (enumeration techniques) |
+| `endpoint_powershell_encoded_command` | Defend `process` | encoded PowerShell on `edr-1` |
 
 The three Apache rules need no emulation tool. The honeynet ships the real
 CVE-2021-41773 build, so commodity scanners detonate it authentically within

@@ -13,6 +13,7 @@ tags:
   - apache-legacy
   - CVE-2021-41773
   - initial-access
+  - T1190
 
 source:
   service: apache-legacy

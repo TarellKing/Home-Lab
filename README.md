@@ -189,16 +189,24 @@ its log groups and everything already collected stay put.
 
 ## Where the logs go
 
-- **App stdout/stderr** → shipped straight to CloudWatch by Docker's `awslogs`
-  driver → `/honeynet/<env>/service/<service>/stdout`.
+- **App stdout/stderr** → **not** shipped to CloudWatch. It stays on Docker's
+  `json-file` driver for an external forwarder. `ssh-weak-creds`,
+  `postgres-trust-auth` and `sqli-webapp` declare `logs: []`, so a
+  CloudWatch-based rule against them can never fire — `make detections-validate`
+  warns about exactly this.
 - **App log files** (Apache access/error, MySQL query log, …) → bind-mounted to
   the host, tailed by the CloudWatch agent → `/honeynet/<env>/service/<service>/<name>`.
 - **Host OS logs** (`messages`, `secure`, `cloud-init`, `audit`) →
   `/honeynet/<env>/host/<host>/<stream>`.
+- **Endpoint telemetry** (Elastic Defend on `edr-1` and any future `edr-N`) →
+  pushed straight to Elasticsearch as `logs-endpoint.events.*`. This one never
+  touches CloudWatch.
 
-All of these are the persistent log groups in the `platform` layer, so they
-outlive any teardown. Point a real SIEM (Splunk/Elastic/OpenSearch) at them
-later via a CloudWatch subscription filter — the group names never change.
+The CloudWatch ones are the persistent log groups in the `platform` layer, so
+they outlive any teardown. The Elastic stack reads them by **pulling** with the
+agent's `aws-cloudwatch` input (see `detections/fleet/`), which means a
+compromised honeypot never needs a route to the SIEM — the group names never
+change, so the subscription survives every rebuild.
 
 ---
 
