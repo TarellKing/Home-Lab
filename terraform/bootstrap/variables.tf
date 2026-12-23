@@ -11,9 +11,15 @@ variable "aws_region" {
 }
 
 variable "github_repository" {
-  description = "GitHub repo allowed to assume the deploy role, as owner/name."
+  description = <<-EOT
+    GitHub repo allowed to assume the deploy role, as owner/name. This is baked
+    into the role's OIDC trust condition as `repo:<owner>/<name>:...`, so
+    renaming the GitHub repository breaks every OIDC workflow until this is
+    changed AND `terraform/bootstrap` is re-applied. The token's `sub` carries
+    the new name; the deployed trust policy still carries the old one.
+  EOT
   type        = string
-  default     = "TarellKing/Home-Lab"
+  default     = "TarellKing/detection-lab"
 
   validation {
     condition     = can(regex("^[^/]+/[^/]+$", var.github_repository))

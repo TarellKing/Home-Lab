@@ -1,6 +1,6 @@
 # adir-stack — handover
 
-**As of 2026-12-18.** Lives on the Windows box, in WSL Ubuntu, at `stack/` in the Home-Lab repo.
+**As of 2026-12-18.** Lives on the Windows box, in WSL Ubuntu, at `stack/` in the detection-lab repo.
 Nothing here runs on the MacBook — reach it over Tailscale (see Access).
 
 ---
@@ -28,7 +28,7 @@ MagicDNS alternative: `http://<wsl-node>:5601`.
 Stack 8.17.0, single node, security on, **TLS off end to end** (fine over
 Tailscale, not fine anywhere else). Basic licence, self-issued 2026-12-17.
 
-Containers (`docker compose ps` in `stack/` in the Home-Lab repo):
+Containers (`docker compose ps` in `stack/` in the detection-lab repo):
 
 - `adir-es` — healthy, cluster green, 2g heap
 - `adir-kibana` — healthy
@@ -276,7 +276,7 @@ against the honeynet data is the real next piece of work.
 
 Paste this to start the next session:
 
-> Picking up the adir-stack detection lab in WSL (`stack/` in the Home-Lab repo). I've run
+> Picking up the adir-stack detection lab in WSL (`stack/` in the detection-lab repo). I've run
 > `aws configure` with static read-only CloudWatch keys for us-east-1. Read
 > `stack/HANDOVER.md`, then run `stack/verify-ingest.sh` and tell
 > me whether the honeynet log groups are found and documents are landing in

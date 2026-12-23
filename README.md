@@ -1,4 +1,4 @@
-# Home-Lab — a detection lab with a real attack surface
+# detection-lab — a detection lab with a real attack surface
 
 A deliberately vulnerable AWS estate, and the detections that catch attacks
 against it. Both halves live here and are validated against each other.

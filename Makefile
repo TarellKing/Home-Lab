@@ -1,5 +1,5 @@
 # =============================================================================
-# Home-Lab honeynet -- two layers, applied in order.
+# detection-lab honeynet -- two layers, applied in order.
 # =============================================================================
 #   platform  = persistent (log groups + IAM). You rarely destroy this.
 #   honeynet  = disposable (security group + EC2). Tear down freely; logs stay.
