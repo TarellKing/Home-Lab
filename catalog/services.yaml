@@ -46,8 +46,7 @@
 #   format         string  parser hint, carried into log group tags
 #
 # NOTE: container stdout/stderr is NOT sent to CloudWatch. It stays on Docker's
-# default json-file driver for an external log forwarder to collect. Only the
-# file logs declared above (and host OS logs) land in CloudWatch.
+# default json-file driver, where nothing collects it. Only the file logs declared above (and host OS logs) land in CloudWatch.
 #
 # config_dir     string  Directory under services/ synced to the host.
 # config_mounts  list    Files from that directory bind-mounted into the
@@ -184,13 +183,12 @@ services:
         full SQL session as the superuser.
     ports:
       - { container: 5432, host: 5432, protocol: tcp, exposure: internal }
-    # Postgres logs every connection + statement to stdout with this setting, so
-    # the Datadog agent (container_collect_all) captures it. No file mount needed.
+    # Postgres logs every connection + statement to stdout, which is not collected.
     logs: []
     env:
       POSTGRES_HOST_AUTH_METHOD: "trust"
       POSTGRES_DB: "customers"
-      # Log every connection and statement -> visible to the log forwarder.
+      # Log every connection and statement to stdout.
       POSTGRES_INITDB_ARGS: "--auth=trust"
     command: ["postgres", "-c", "log_connections=on", "-c", "log_statement=all"]
 

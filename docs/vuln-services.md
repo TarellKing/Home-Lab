@@ -109,10 +109,7 @@ warning below. This is the worked example in
 `ssh-weak-creds`, `postgres-trust-auth` and `sqli-webapp` declare `logs: []`.
 Their output goes to container stdout, and **nothing currently collects it.**
 
-The Datadog agent (`container_collect_all`) was meant to be that forwarder, and
-it is still wired into `terraform/layers/honeynet/compute.tf` with
-`datadog_enabled` defaulting to `true`. With Elastic as the SIEM, that forwarder
-is not in the path, so a detection rule written against any of those three
+A detection rule written against any of those three
 services can never fire. `make detections-validate` warns about exactly this.
 
 Either give those services file-based logs and a CloudWatch log group, or accept

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-dac -- detection as code for the Home-Lab honeynet.
+dac -- detection as code for the detection-lab honeynet.
 
     validate    lint every rule; no network, safe in CI
     render      print the rendered API payload for a rule
@@ -83,7 +83,7 @@ def cmd_validate(args) -> int:
     if stdout_only:
         print()
         print(f"{WARN} services with no CloudWatch log group (stdout only, "
-              f"collected by the external forwarder):")
+              f"not collected):")
         for s in stdout_only:
             print(f"         - {s}")
         print("         A CloudWatch rule against these can never fire.")

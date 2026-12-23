@@ -101,8 +101,7 @@ psql "host=<host-ip> port=5432 user=postgres dbname=customers" -c "select versio
 
 > **The `logs: []` trap.** This example declares `logs: []`, which is honest
 > about Postgres logging to stdout — but nothing currently collects that
-> stdout. It stays on Docker's `json-file` driver. The Datadog agent was meant
-> to be that forwarder and is not in the Elastic path, so a detection rule
+> stdout. It stays on Docker's `json-file` driver, so a detection rule
 > written against this service **cannot fire**, however healthy the host looks.
 > `make detections-validate` warns about exactly this.
 >

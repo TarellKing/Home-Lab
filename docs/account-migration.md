@@ -99,27 +99,7 @@ The three repository secrets still point at the old account:
 Until these change, `deploy-honeynet` and `scheduled-teardown` keep acting on
 the **old** account.
 
-### 6. Re-seed the Datadog API key into SSM
-
-**Easy to miss, and instances fail to boot cleanly without it.** The Datadog
-agent container on every host fetches its API key at boot from SSM SecureString
-`/honeynet/<env>/datadog/api-key`. That parameter lives in the *old* account; it
-is not in Terraform state and is not copied by anything.
-
-```bash
-./scripts/set-datadog-key.sh      # reads datadog_api_key from .env
-```
-
-Run it against the **new** account. Skip it only if you set
-`datadog_enabled = false`.
-
-Note the SCP interaction: the guardrail denies `ec2:CreateVpcEndpoint`, which is
-fine today because the lab uses the default VPC with public subnets and reaches
-SSM over the internet gateway. If you ever move hosts into a genuinely private
-subnet, they will need SSM VPC endpoints and the SCP will block them — relax it
-deliberately at that point rather than being surprised.
-
-### 7. Apply platform, then honeynet
+### 6. Apply platform, then honeynet
 
 ```bash
 make platform-init platform-apply
@@ -130,7 +110,13 @@ Log groups are recreated from the catalog in the new account, with the same
 `/honeynet/dev/*` paths. The Elastic agent's `log_group_name_prefix` therefore
 needs no change — only its credentials do.
 
-### 8. Repoint the Elastic agent
+Note the SCP interaction: the guardrail denies `ec2:CreateVpcEndpoint`, which is
+fine today because the lab uses the default VPC with public subnets and reaches
+SSM over the internet gateway. If you ever move hosts into a genuinely private
+subnet, they will need SSM VPC endpoints and the SCP will block them — relax it
+deliberately at that point rather than being surprised.
+
+### 7. Repoint the Elastic agent
 
 The `adir-stack` agent reads `/usr/share/elastic-agent/.aws/credentials`
 (profile `default`), bind-mounted read-only from `/home/kingt/.aws` on the
@@ -146,7 +132,7 @@ Then:
 docker restart adir-agent && ~/adir-stack/verify-ingest.sh
 ```
 
-### 9. Verify the guardrails actually bite
+### 8. Verify the guardrails actually bite
 
 Worth proving once, rather than trusting:
 
@@ -156,7 +142,7 @@ Worth proving once, rather than trusting:
 
 A guardrail nobody has tested is a guardrail nobody should rely on.
 
-### 10. Clean up the old account
+### 9. Clean up the old account
 
 Once ingest is confirmed from the new account:
 

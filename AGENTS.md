@@ -56,8 +56,7 @@ and let the owner decide rather than building it.
 
 **4. Never commit secrets.** `.gitignore` covers `*.tfstate*`,
 `terraform.tfvars`, `.env`, `*.pem`, `*.key`. Secrets belong in SSM
-SecureString, fetched at boot — see `scripts/set-datadog-key.sh` for the
-pattern. Never use `aws_iam_access_key`: it writes the secret into state.
+SecureString, never in state or `user_data`. Never use `aws_iam_access_key`: it writes the secret into state.
 
 ## Repo map — and what actually consumes what
 
@@ -105,7 +104,7 @@ catches a rule pointing at a stream that no longer exists.
 
 **Container stdout is not collected.** Services declaring `logs: []`
 (`ssh-weak-creds`, `postgres-trust-auth`, `sqli-webapp`) write to stdout, and
-no forwarder in the current path picks it up. A rule written against those
+nothing picks it up. A rule written against those
 cannot fire. `make detections-validate` warns about this; believe it.
 
 ## Detections contract

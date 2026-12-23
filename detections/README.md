@@ -108,7 +108,7 @@ warn   services with no CloudWatch log group (stdout only):
 
 Those services declare `logs: []` in the catalog. Per the deliberate design in
 `terraform/modules/catalog/main.tf`, container stdout stays on Docker's
-json-file driver for an external forwarder and **never reaches CloudWatch**.
+json-file driver and **never reaches CloudWatch**.
 So the SSH honeypot — the best brute-force telemetry in the lab — is invisible
 to any CloudWatch rule.
 
@@ -123,8 +123,7 @@ log.
 
 `host_sshd_password_bruteforce` therefore watches `/var/log/secure`, which is
 the *host's* sshd, not the honeypot container. Closing the gap properly means
-either adding a file log to the catalog entry or ingesting the forwarder's
-copy. Until then the rule's description says plainly what it does and does not
+adding a file log to the catalog entry. Until then the rule's description says plainly what it does and does not
 cover.
 
 ### Ingest pipeline

@@ -9,7 +9,7 @@
 //     username:  admin' -- 
 //     username:  ' OR '1'='1
 //     username:  ' UNION SELECT id,username,password FROM users -- 
-// Every attempted query is written to stderr (-> container logs -> Datadog),
+// Every attempted query is written to stderr (-> container logs),
 // and webapp-db's general query log captures it on the database side too.
 // =============================================================================
 

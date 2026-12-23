@@ -125,9 +125,8 @@ locals {
     }
   ])...)
 
-  # NOTE: container stdout is intentionally NOT shipped to CloudWatch. It is left
-  # on Docker's default json-file driver so an external log forwarder can collect
-  # it. Only structured application FILE logs (below) and host OS logs land in
+  # NOTE: container stdout is intentionally NOT shipped to CloudWatch. It stays
+  # on Docker's default json-file driver. Only structured application FILE logs (below) and host OS logs land in
   # CloudWatch, which keeps queries clean.
 
   # OS-level telemetry collected on every host regardless of what runs on it.

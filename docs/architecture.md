@@ -69,7 +69,7 @@ network route to the stack. That is why endpoints live on the home network and
 cloud hosts are observed through their control plane instead.
 
 Container **stdout does not reach CloudWatch** — it stays on Docker's
-json-file driver for an external forwarder. That is a deliberate choice in the
+json-file driver. That is a deliberate choice in the
 catalog module, and it has a consequence worth repeating: `ssh-weak-creds`,
 `postgres-trust-auth` and `sqli-webapp` declare `logs: []`, so their output is
 invisible to any CloudWatch-based rule.

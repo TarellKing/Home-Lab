@@ -170,8 +170,7 @@ Then run the `deploy-honeynet` workflow — `plan`, `apply` or `destroy`.
 - **A dedicated isolated VPC.** The MVP uses the account's default VPC. The
   `data-01` internal tier is scaffolded (`enabled: false`) for when you want a
   lateral-movement target in its own network.
-- **A forwarder for container stdout.** Datadog was meant to be it and is still
-  wired in (`datadog_enabled` defaults to `true`), but it is not in the Elastic
-  path — so those three services are attack surface without telemetry.
+- **Container stdout collection.** The three `logs: []` services are attack
+  surface without telemetry until they get a file log.
 - **Honeynet EDR.** Defend cannot ship from an untrusted host without a route to
   the stack; the plan is a local shipper writing to a write-only S3 prefix.

@@ -1,5 +1,5 @@
 {
-  "description": "Home-Lab honeynet: parse raw CloudWatch log lines into ECS fields so detection rules can match structured fields instead of substrings of `message`. Elastic calls this pipeline automatically at the end of the aws.cloudwatch_logs default pipeline (the @custom hook), so it survives integration upgrades. Routing is by log group suffix, which keeps it independent of the environment slug.",
+  "description": "detection-lab honeynet: parse raw CloudWatch log lines into ECS fields so detection rules can match structured fields instead of substrings of `message`. Elastic calls this pipeline automatically at the end of the aws.cloudwatch_logs default pipeline (the @custom hook), so it survives integration upgrades. Routing is by log group suffix, which keeps it independent of the environment slug.",
   "processors": [
     {
       "script": {

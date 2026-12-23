@@ -1,1 +1,1 @@
-"""Home-Lab detection-as-code package."""
+"""detection-lab detection-as-code package."""

@@ -122,8 +122,8 @@ class Catalog:
                 raise CatalogError(
                     f"service {service!r} declares no file logs, so it has no "
                     f"CloudWatch log group. Its output goes to container stdout "
-                    f"(Docker json-file driver) and is collected by the external "
-                    f"forwarder, not by CloudWatch. A CloudWatch rule against it "
+                    f"(Docker json-file driver), which is not collected. "
+                    f"A CloudWatch rule against it "
                     f"can never fire."
                 )
             raise CatalogError(

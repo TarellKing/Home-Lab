@@ -17,7 +17,7 @@ CONFIG_ROOT="${config_root}"
 systemctl disable --now sshd || true
 
 # --- packages ---------------------------------------------------------------
-dnf install -y docker amazon-cloudwatch-agent unzip
+dnf install -y docker amazon-cloudwatch-agent
 systemctl enable --now docker
 
 # docker compose v2 plugin
@@ -38,32 +38,6 @@ B64EOF
 # --- directories the containers bind-mount their logs into -------------------
 mkdir -p /var/log/honeypot
 mkdir -p /opt/honeynet
-
-# --- Datadog agent key + config (fetched from SSM; never in user_data/state) -
-# dd.env must always exist so docker compose's env_file reference resolves,
-# even when Datadog is disabled or the key hasn't been set yet.
-touch /opt/honeynet/dd.env
-%{ if datadog_enabled ~}
-# awscli v2 for the SSM fetch (AL2023 does not ship it).
-curl -sSL "https://awscli.amazonaws.com/awscli-exe-linux-$${ARCH}.zip" -o /tmp/awscliv2.zip
-unzip -q /tmp/awscliv2.zip -d /tmp
-/tmp/aws/install --update
-DD_API_KEY="$(/usr/local/bin/aws ssm get-parameter --name '${datadog_ssm_param}' \
-  --with-decryption --region "$REGION" --query 'Parameter.Value' --output text 2>/dev/null || true)"
-if [ -n "$DD_API_KEY" ]; then
-  printf 'DD_API_KEY=%s\n' "$DD_API_KEY" > /opt/honeynet/dd.env
-else
-  echo "WARNING: Datadog enabled but SSM param '${datadog_ssm_param}' was empty/unreadable" >&2
-fi
-
-# Tell the agent to tail the honeypot file logs (apache access/error, db logs).
-# Explicit paths rendered from the catalog -- Datadog conf.yaml is YAML, and
-# JSON is valid YAML, so this JSON blob loads directly.
-mkdir -p /opt/honeynet/datadog-conf.d
-base64 -d > /opt/honeynet/datadog-conf.d/conf.yaml <<'B64EOF'
-${base64encode(datadog_logs_config)}
-B64EOF
-%{ endif ~}
 
 # --- docker-compose ----------------------------------------------------------
 base64 -d > /opt/honeynet/compose.json <<'B64EOF'

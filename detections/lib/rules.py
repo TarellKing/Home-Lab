@@ -247,7 +247,7 @@ class Rule:
             "to": "now",
             "enabled": bool(r.get("enabled", True)),
             "tags": list(r.get("tags") or []),
-            "author": r.get("author") or ["Home-Lab detections"],
+            "author": r.get("author") or ["detection-lab"],
             "license": r.get("license", "Apache-2.0"),
             "query": self.scoped_query(catalog),
         }
