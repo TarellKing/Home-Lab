@@ -12,18 +12,19 @@ variable "aws_region" {
 
 variable "github_repository" {
   description = <<-EOT
-    GitHub repo allowed to assume the deploy role, as owner/name. This is baked
-    into the role's OIDC trust condition as `repo:<owner>/<name>:...`, so
-    renaming the GitHub repository breaks every OIDC workflow until this is
-    changed AND `terraform/bootstrap` is re-applied. The token's `sub` carries
-    the new name; the deployed trust policy still carries the old one.
+    GitHub repo allowed to assume the deploy role, exactly as it appears in the
+    OIDC token's `sub` claim. GitHub pins renamed repos to immutable IDs, so
+    this is owner@owner_id/name@repo_id, not plain owner/name. Get yours with:
+      gh api repos/OWNER/REPO/actions/oidc/customization/sub --jq .sub_claim_prefix
+    (drop the leading "repo:"). A mismatch fails every deploy and the nightly
+    teardown with "Not authorized to perform sts:AssumeRoleWithWebIdentity".
   EOT
   type        = string
-  default     = "TarellKing/detection-lab"
+  default     = "TarellKing@121117376/detection-lab@826300503"
 
   validation {
     condition     = can(regex("^[^/]+/[^/]+$", var.github_repository))
-    error_message = "github_repository must be in owner/name form."
+    error_message = "github_repository must be in owner/name or owner@id/name@id form."
   }
 }
 
