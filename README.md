@@ -1,249 +1,177 @@
-# Home-Lab Honeynet
+# Home-Lab — a detection lab with a real attack surface
 
-Infrastructure-as-code for a small, real, internet-facing honeynet in AWS. You
-run genuinely vulnerable services, attackers hit them, and the logs land in
-CloudWatch where you can build detections on top.
+A deliberately vulnerable AWS estate, and the detections that catch attacks
+against it. Both halves live here and are validated against each other.
 
-The design goal: **you add or change what the honeypot runs by editing one YAML
-file — never Terraform — and you can destroy the expensive parts nightly
-without ever losing your logs or breaking the logging pipeline.**
+The design goal: **you change what the lab runs by editing one YAML file, never
+Terraform, and you can destroy the expensive parts nightly without losing a
+single log or breaking the pipeline.**
 
-> ⚠️ This lab is deliberately vulnerable. Run it in a **dedicated, non-production
-> AWS account** with billing alerts. Never put real secrets, real data, or
-> reused passwords anywhere in it.
+> This lab is deliberately vulnerable and internet-facing. Run it in a
+> **dedicated throwaway AWS account** with billing alerts. Every password in it
+> is public — never reuse one anywhere real. Operating rules: [AGENTS.md](AGENTS.md).
 
----
+## What's actually running
 
-## How it's shaped
+| | Status |
+|---|---|
+| CloudTrail → Elastic | ingesting, 28k+ events |
+| Endpoint fleet (Elastic Defend) | `edr-1` enrolled, all 7 event categories |
+| Detection rules | 11, each with a recorded detonation |
+| Honeynet EC2 | **not currently deployed** — `make up` to raise it |
 
-Two Terraform layers, applied in order:
+Five of the eleven rules read honeypot service and host logs, so they stay
+quiet until the honeynet is up. The CloudTrail and endpoint rules fire today.
+
+## The idea worth stealing
+
+Both Terraform layers and the detection rules read the **same catalog**
+(`catalog/*.yaml`).
+
+- Terraform renders containers, firewall rules and CloudWatch log groups from it.
+- `detections/lib/catalog.py` derives log group names from it.
+
+So a rule naming a log group nothing writes to **fails validation instead of
+deploying into a blind spot** — and `make down` can delete every server while
+every log group and all its history stays put for next time. That derivation is
+about eighty lines, and it is the most valuable thing in the repo.
+
+## Shape
 
 | Layer | Lifecycle | Contains |
-|-------|-----------|----------|
-| **`platform/`** | Persistent — you rarely destroy it | CloudWatch **log groups** (one per service/host log stream), the account **CloudTrail**, and the honeypot **IAM role/instance profile** |
-| **`honeynet/`** | Disposable — tear down anytime | The **security group** and the **EC2 instance(s)** that actually run the honeypots |
-
-Both layers read the same **catalog** (`catalog/*.yaml`). That's what keeps the
-firewall rules and the log groups from ever drifting apart, and it's why
-`make down` can delete every server while every log group — and all its history
-— stays exactly where it was for next time.
-
-The detection rules read that same catalog, so a rule can't name a log group
-nothing writes to — validation fails instead of deploying into a blind spot.
+|---|---|---|
+| `terraform/layers/platform/` | persistent | CloudWatch log groups, account CloudTrail, honeypot IAM role |
+| `terraform/layers/honeynet/` | disposable | security group, EC2 instances |
+| `terraform/org/` | persistent | OU, guardrail SCP, budget |
 
 ```
 catalog/
   services.yaml     # WHAT can run: images, ports, weaknesses, log paths
   hosts.yaml        # WHICH boxes exist and which services each runs
-services/
-  apache-legacy/    # config files that inject each weakness
-  ...
-terraform/
-  modules/catalog/  # parses the YAML (creates no AWS resources)
-  layers/platform/  # persistent: log groups + CloudTrail + IAM
-  layers/honeynet/  # disposable: security group + EC2
-detections/         # detection-as-code: rules, ingest pipeline, emulation
+services/<name>/    # config files that inject each weakness (mounted in)
+detections/
   rules/            #   one YAML file per rule
+  fleet/            #   Fleet agent + package policies, as code
   detonate/         #   Atomic Red Team + Stratus Red Team runners
-  dac.py            #   validate | deploy | status | preview | pipeline
+  dac.py            #   validate | deploy | status | fleet-status | pipeline
 stack/              # the Elastic stack that consumes all of the above
-docs/               # architecture, roadmap, safety model
+terraform/          # modules/catalog parses the YAML; layers build from it
+docs/               # architecture, vulnerable services, roadmap, safety
 scripts/            # check-prereqs, new-service
 ```
 
-Everything the project needs now lives in this one repo. The Elastic stack used
-to sit outside it at `~/adir-stack` with no version control; it is `stack/`.
+## Running it
 
-Start with [`scripts/check-prereqs.sh`](scripts/check-prereqs.sh) — it tells you
-what's missing before a deploy fails halfway through.
-
-| Read next | For |
-|---|---|
-| [`docs/roadmap.md`](docs/roadmap.md) | what's built, what isn't, what's blocking |
-| [`docs/architecture.md`](docs/architecture.md) | why it's shaped this way, and the known gaps |
-| [`docs/safety.md`](docs/safety.md) | the bait credentials and emulation blast radius |
-| [`detections/README.md`](detections/README.md) | writing and proving a rule |
-| [`stack/README.md`](stack/README.md) | running the SIEM |
-
----
-
-## Spinning the lab up and down
-
-Every Terraform command needs the S3 backend location first. **Run this once
-per shell** — nothing below works without it:
+Every Terraform command needs the S3 backend first — **once per shell**:
 
 ```bash
-cd ~/Desktop/Github/Home-Lab
-
 export AWS_REGION=us-east-1
 export TF_STATE_BUCKET=$(terraform -chdir=terraform/bootstrap output -raw state_bucket)
 export TF_LOCK_TABLE=$(terraform -chdir=terraform/bootstrap output -raw lock_table)
-
-# only needed if you call `terraform` directly instead of `make` --
-# the Makefile sets this one for you.
-export TF_VAR_platform_state_bucket=$TF_STATE_BUCKET
+export TF_VAR_platform_state_bucket=$TF_STATE_BUCKET   # only if calling terraform directly
 ```
 
-(If `terraform/bootstrap` has never been applied, do that first — see
-[Deploying with GitHub Actions](#deploying-with-github-actions).)
-
-### Spin up
+If `terraform/bootstrap` has never been applied, do that first — see
+[Deploying with GitHub Actions](#deploying-with-github-actions).
 
 ```bash
-make platform-init honeynet-init   # one-time per clone (or after changing modules)
+scripts/check-prereqs.sh           # what's missing before a deploy fails halfway
+make platform-init honeynet-init   # one-time per clone
 make up                            # platform-apply then honeynet-apply
 make status                        # public IPs, instance IDs, open ports
 ```
 
-Each apply asks you to type `yes`. To skip the prompts:
+Give the box ~2 minutes after apply returns — user-data still installs Docker,
+pulls the pinned images and starts the containers. Then:
 
 ```bash
-terraform -chdir=terraform/layers/platform apply -auto-approve
-terraform -chdir=terraform/layers/honeynet apply -auto-approve
+curl -I http://<public_ip>/   # apache-legacy
+nc -vz <public_ip> 22         # ssh-weak-creds banner
 ```
-
-Give the box ~2 minutes after apply returns — user-data still has to install
-Docker, pull the images, and start the containers. Confirm it's live:
-
-```bash
-curl -I http://<public_ip>/          # apache-legacy
-nc -vz <public_ip> 22                # ssh-weak-creds banner
-```
-
-### Spin down
-
-```bash
-make down          # destroys EC2 + security group. Log groups and history SURVIVE.
-```
-
-This is the one you want nightly — it kills everything that costs money per
-hour and leaves the logging pipeline intact, so the next `make up` reuses the
-same log group names and your saved Insights queries keep working.
-
-```bash
-make destroy-all   # ALSO deletes the log groups. Clean slate, logs gone forever.
-```
-
-### Command reference
 
 | Command | What it does |
 |---|---|
-| `make help` | Prints this cheat sheet from the Makefile |
-| `make platform-init` / `make honeynet-init` | One-time backend init per layer |
-| `make up` | Apply platform, then honeynet — **lab online** |
-| `make down` | Destroy honeynet layer only — **lab offline, logs kept** |
-| `make status` | Terraform outputs: instance IDs, public IPs, open ports |
-| `make platform-plan` / `make honeynet-plan` | Dry run, no changes |
-| `make platform-apply` / `make honeynet-apply` | Apply one layer on its own |
-| `make destroy-all` | Destroy honeynet **and** platform — logs deleted too |
-| `make fmt` / `make validate` | Format and validate the Terraform |
+| `make help` | cheat sheet from the Makefile |
+| `make up` / `make down` | lab online / offline **with logs kept** |
+| `make status` | instance IDs, public IPs, open ports |
+| `make platform-plan` / `make honeynet-plan` | dry run |
+| `make validate` | catalog, rules and Fleet policies |
+| `make destroy-all` | destroys the log groups too — **history gone** |
 
-Prereqs for all of the above: Terraform ≥ 1.6, AWS CLI configured against a
-throwaway account, `make`.
+`make down` is the nightly one: it kills everything billed per hour and leaves
+the pipeline intact, so the next `make up` reuses the same log group names.
 
-### Getting a shell on the box
+**Getting a shell:** port 22 is bait, not your door. Use Session Manager —
+`aws ssm start-session --target <instance_id>`.
 
-Port 22 is bait, not your door — don't SSH to it. Use Session Manager:
+## Adding something attackable
 
-```bash
-aws ssm start-session --target <instance_id>
-```
+A catalog edit plus an apply. You never touch a `.tf` file:
 
-Beyond that shell there is nothing to do by hand: the EC2 box installs Docker,
-pulls the catalog's pinned images, injects the vuln configs, starts everything,
-and wires the CloudWatch + Datadog agents from rendered user-data.
-
-> If you enabled Datadog (`datadog_enabled = true`, the default), run
-> `./scripts/set-datadog-key.sh` once before your first `make up`. The key
-> lives in SSM and survives every teardown.
-
----
-
-## Adding a service / making something attackable
-
-Everything below is a **catalog edit + `make honeynet-apply`**. You never touch
-a `.tf` file.
-
-### Add a new vulnerable app to an existing box
-
-1. Add an entry to `catalog/services.yaml` (copy an existing one). Set the
-   pinned `image`, the `ports` to expose, and the `logs` to capture.
-2. If it needs a bad config to be vulnerable, drop the config file under
+1. Add an entry to `catalog/services.yaml` — pinned `image`, `ports`, `logs`.
+2. If it needs a bad config to be vulnerable, drop the file under
    `services/<name>/` and list it in `config_mounts`.
-3. Add the service key to a host's `services:` list in `catalog/hosts.yaml`.
-4. `make platform-apply` (creates its log groups) then `make honeynet-apply`
-   (the box rebuilds with the new service). Done.
+3. Add the service key to a host in `catalog/hosts.yaml`.
+4. `make platform-apply` (creates its log groups), then `make honeynet-apply`.
 
-### Update / bump an image
+Image tags are always pinned, never `:latest`, so findings stay reproducible.
+Setting `enabled: false` stops a service while keeping everything it has logged.
 
-Change the `image:` tag in `catalog/services.yaml`, then `make honeynet-apply`.
-The instance is replaced with the new user-data (~2 min). Because image tags are
-always pinned (never `:latest`), your findings stay reproducible.
-
-### Turn a service off but keep its history
-
-Set `enabled: false` in `catalog/services.yaml`. The container stops running;
-its log groups and everything already collected stay put.
-
----
+Worked example: [docs/adding-a-service.md](docs/adding-a-service.md).
+What each service gives an attacker: [docs/vuln-services.md](docs/vuln-services.md).
 
 ## Where the logs go
 
-- **App stdout/stderr** → **not** shipped to CloudWatch. It stays on Docker's
-  `json-file` driver for an external forwarder. `ssh-weak-creds`,
-  `postgres-trust-auth` and `sqli-webapp` declare `logs: []`, so a
-  CloudWatch-based rule against them can never fire — `make detections-validate`
-  warns about exactly this.
-- **App log files** (Apache access/error, MySQL query log, …) → bind-mounted to
-  the host, tailed by the CloudWatch agent → `/honeynet/<env>/service/<service>/<name>`.
+- **App log files** (Apache access/error, MySQL query log) → bind-mounted,
+  tailed by the CloudWatch agent → `/honeynet/<env>/service/<service>/<name>`.
 - **Host OS logs** (`messages`, `secure`, `cloud-init`, `audit`) →
   `/honeynet/<env>/host/<host>/<stream>`.
-- **Endpoint telemetry** (Elastic Defend on `edr-1` and any future `edr-N`) →
-  pushed straight to Elasticsearch as `logs-endpoint.events.*`. This one never
-  touches CloudWatch.
+- **CloudTrail** → its own group plus S3; the `aws.cloudtrail` dataset.
+- **Endpoint telemetry** (Elastic Defend) → pushed straight to Elasticsearch as
+  `logs-endpoint.events.*`. Never touches CloudWatch.
+- **Container stdout** → **not collected.** It stays on Docker's `json-file`
+  driver. `ssh-weak-creds`, `postgres-trust-auth` and `sqli-webapp` declare
+  `logs: []`, so a CloudWatch rule against them can never fire;
+  `make detections-validate` warns about it.
 
-The CloudWatch ones are the persistent log groups in the `platform` layer, so
-they outlive any teardown. The Elastic stack reads them by **pulling** with the
-agent's `aws-cloudwatch` input (see `detections/fleet/`), which means a
-compromised honeypot never needs a route to the SIEM — the group names never
-change, so the subscription survives every rebuild.
-
----
+Elastic **pulls** the CloudWatch groups with the agent's `aws-cloudwatch` input
+(see `detections/fleet/`), so a compromised honeypot never needs a route to the
+SIEM. Endpoints are the one thing that pushes, which is why they sit on the
+trusted network and cloud hosts are observed through their control plane.
 
 ## Deploying with GitHub Actions
 
-State lives in S3 and deploys run through GitHub Actions using OIDC — no AWS
-keys are stored in GitHub.
+State lives in S3; deploys run through GitHub Actions with OIDC — no AWS keys
+in GitHub.
 
-**One-time setup** (`terraform/bootstrap/`, applied locally with admin creds):
-creates the S3 state bucket, the DynamoDB lock table, and the GitHub OIDC deploy
-role, then loads their names into three GitHub secrets
-(`TF_STATE_BUCKET`, `TF_LOCK_TABLE`, `AWS_DEPLOY_ROLE_ARN`).
+One-time (`terraform/bootstrap/`, applied locally with admin creds): creates the
+state bucket, the lock table and the OIDC deploy role, then load their names
+into the `TF_STATE_BUCKET`, `TF_LOCK_TABLE` and `AWS_DEPLOY_ROLE_ARN` secrets.
 
 ```bash
 cd terraform/bootstrap && terraform init && terraform apply
-# copy the outputs into GitHub secrets (gh secret set ...)
 ```
 
-**Deploy / destroy** — run the `deploy-honeynet` workflow (Actions tab, or
-`gh workflow run deploy.yml -f action=apply`). `action` is `plan`, `apply`
-(platform then honeynet), or `destroy` (honeynet then platform).
+Then run the `deploy-honeynet` workflow — `plan`, `apply` or `destroy`.
 
-**Local runs** still work — see
-[Spinning the lab up and down](#spinning-the-lab-up-and-down) for the exports
-and the Makefile targets.
+## Read next
 
----
+| Doc | For |
+|---|---|
+| [AGENTS.md](AGENTS.md) | operating rules, hard constraints, known traps |
+| [docs/architecture.md](docs/architecture.md) | why it is shaped this way |
+| [docs/vuln-services.md](docs/vuln-services.md) | each weakness and how to exploit it |
+| [detections/README.md](detections/README.md) | writing and proving a rule |
+| [docs/safety.md](docs/safety.md) | blast radius, budget, guardrails |
+| [docs/roadmap.md](docs/roadmap.md) | what is built and what is next |
 
-## What's intentionally not here yet
+## Not here yet
 
-Deferred to keep the MVP small — natural next steps, not gaps:
-
-- **A dedicated isolated VPC.** The MVP uses your account's default VPC. The
-  `data-01` internal DB tier in `hosts.yaml` is scaffolded (`enabled: false`)
-  for when you want a lateral-movement target in its own network.
-- **The external log forwarder** for container stdout. CloudWatch gets the
-  structured file logs + host OS logs; container stdout stays on Docker's
-  json-file driver for a forwarder (Fluent Bit / Vector) you add later.
-- **CloudTrail / cloud-attack telemetry and SIEM fan-out.** CloudWatch is the
-  SIEM for now.
+- **A dedicated isolated VPC.** The MVP uses the account's default VPC. The
+  `data-01` internal tier is scaffolded (`enabled: false`) for when you want a
+  lateral-movement target in its own network.
+- **A forwarder for container stdout.** Datadog was meant to be it and is still
+  wired in (`datadog_enabled` defaults to `true`), but it is not in the Elastic
+  path — so those three services are attack surface without telemetry.
+- **Honeynet EDR.** Defend cannot ship from an untrusted host without a route to
+  the stack; the plan is a local shipper writing to a write-only S3 prefix.
