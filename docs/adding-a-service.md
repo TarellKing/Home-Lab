@@ -47,7 +47,7 @@ turn it on.
       notes: "trust auth = any client on the port is the superuser, no password."
     ports:
       - { container: 5432, host: 5432, protocol: tcp, exposure: internal }
-    logs: []                                   # Postgres logs to stdout -> the forwarder grabs it
+    logs: []                                   # stdout only -- NOT collected, see the warning below
     env:
       POSTGRES_HOST_AUTH_METHOD: "trust"       # the misconfiguration
       POSTGRES_DB: "customers"
@@ -94,10 +94,22 @@ Or deploy through GitHub Actions (`gh workflow run deploy.yml -f action=apply`).
 psql "host=<host-ip> port=5432 user=postgres dbname=customers" -c "select version();"
 ```
 
-- Container stdout (every connection + statement, via `log_connections` /
-  `log_statement`) → **Datadog** (the agent's container-log collection).
 - Any file logs you declared → **CloudWatch** at
-  `/honeynet/<env>/service/<service>/<name>`.
+  `/honeynet/<env>/service/<service>/<name>`, which Elastic pulls.
+- Container stdout (every connection and statement, via `log_connections` /
+  `log_statement`) → **nowhere.**
+
+> **The `logs: []` trap.** This example declares `logs: []`, which is honest
+> about Postgres logging to stdout — but nothing currently collects that
+> stdout. It stays on Docker's `json-file` driver. The Datadog agent was meant
+> to be that forwarder and is not in the Elastic path, so a detection rule
+> written against this service **cannot fire**, however healthy the host looks.
+> `make detections-validate` warns about exactly this.
+>
+> If you want this service to feed a rule, give it a real log file and declare
+> it under `logs:` so it gets a CloudWatch log group. Declaring `logs: []` is
+> fine for attack surface you only want to exist, not for anything you intend
+> to detect on.
 
 ---
 
